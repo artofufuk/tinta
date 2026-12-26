@@ -1,33 +1,12 @@
 #pragma once
 
+#include "tinta/color_spaces.hpp"
+#include "tinta/curves.hpp"
+
 #include <array>
 #include <cstdint>
-#include <vector>
 
 namespace tinta {
-
-constexpr int LUT_SIZE = 256;
-constexpr int HIST_BINS = 64;
-
-struct Point2D {
-    float x;
-    float y;
-};
-
-struct CMYK {
-    float c; // 0..100
-    float m; // 0..100
-    float y; // 0..100
-    float k; // 0..100
-};
-
-struct LevelsParams {
-    float blackIn = 0.0f;    // 0..50
-    float gamma = 1.0f;      // 0.3..2.5
-    float whiteIn = 0.0f;    // 0..50
-    float shadows = 0.0f;    // -100..100
-    float highlights = 0.0f; // -100..100
-};
 
 struct WheelParams {
     float liftX = 0.0f, liftY = 0.0f;
@@ -96,16 +75,8 @@ struct Histogram64 {
     std::array<uint32_t, HIST_BINS> c{}, m{}, y{}, k{};
 };
 
-// Spline & LUT functions
-std::array<float, LUT_SIZE> buildLUT(const std::vector<Point2D>& points, bool linear, bool step5);
-std::array<float, LUT_SIZE> composeLUTs(const std::array<float, LUT_SIZE>& ch, const std::array<float, LUT_SIZE>& master, bool step5);
-std::array<float, LUT_SIZE> applyToneModifiers(const std::array<float, LUT_SIZE>& lut, const LevelsParams& mods, bool isCMYK);
-
-// 2-Stage Hue-Invariant GCR Total Ink Limit enforcement
-CMYK enforceTIL(CMYK in, float til, float maxK = 100.0f);
-
-// High-speed RGBA pixel buffer grading & histogram extraction
-void gradeRGBA(const uint8_t* src, uint8_t* dst, int width, int height, const GradeParams& p);
+// Multi-threaded RGBA pixel grading & 64-bin histogram extraction
+void gradeRGBA(const uint8_t* src, uint8_t* dst, int width, int height, const GradeParams& params);
 Histogram64 extractHistogramRGBA(const uint8_t* src, int width, int height);
 
 } // namespace tinta

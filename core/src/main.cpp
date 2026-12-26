@@ -1,4 +1,8 @@
-#include "tinta_core.hpp"
+#include "tinta/acv_codec.hpp"
+#include "tinta/color_spaces.hpp"
+#include "tinta/curves.hpp"
+#include "tinta/pixel_pipeline.hpp"
+#include "tinta/preflight.hpp"
 
 #include <chrono>
 #include <cstdlib>
