@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+message: "If you use this software in your work, please cite it as below."
+title: "Tinta"
+version: "1.0.0"
+license: Apache-2.0
+repository-code: "https://github.com/artofufuk/tinta"
+authors:
+  - family-names: "Korkusuz"
+    given-names: "M. Ufuk"
+    alias: "artofufuk"
+    affiliation: "Kapadokya Teknopark"

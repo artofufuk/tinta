@@ -110,4 +110,4 @@ The native core is optional. If the binary is absent or built for a different ve
 
 ## License
 
-MIT © [artofufuk](https://github.com/artofufuk)
+Apache-2.0 © [M. Ufuk Korkusuz](https://github.com/artofufuk). See [LICENSE](LICENSE) and [NOTICE](NOTICE).
