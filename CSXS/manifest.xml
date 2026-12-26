@@ -1,0 +1,191 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ExtensionManifest Version="7.0" ExtensionBundleId="com.artofufuk.tinta" ExtensionBundleVersion="1.0.0" ExtensionBundleName="Tinta" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <ExtensionList>
+    <Extension Id="com.artofufuk.tinta.panel" Version="1.0.0" />
+    <Extension Id="com.artofufuk.tinta.wheels" Version="1.0.0" />
+    <Extension Id="com.artofufuk.tinta.grain" Version="1.0.0" />
+    <Extension Id="com.artofufuk.tinta.prepress" Version="1.0.0" />
+    <Extension Id="com.artofufuk.tinta.preflight" Version="1.0.0" />
+    <Extension Id="com.artofufuk.tinta.looks" Version="1.0.0" />
+    <Extension Id="com.artofufuk.tinta.selective" Version="1.0.0" />
+  </ExtensionList>
+  <ExecutionEnvironment>
+    <HostList>
+      <Host Name="ILST" Version="[24.0,99.9]" />
+    </HostList>
+    <LocaleList>
+      <Locale Code="All" />
+    </LocaleList>
+    <RequiredRuntimeList>
+      <RequiredRuntime Name="CSXS" Version="11.0" />
+    </RequiredRuntimeList>
+  </ExecutionEnvironment>
+  <DispatchInfoList>
+    <!-- 1. Main Tone Curves Panel -->
+    <Extension Id="com.artofufuk.tinta.panel">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./client/index.html</MainPath>
+          <ScriptPath>./host/index.jsx</ScriptPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle><AutoVisible>true</AutoVisible></Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>Tinta</Menu>
+          <Geometry>
+            <Size><Height>436</Height><Width>432</Width></Size>
+            <MinSize><Height>390</Height><Width>396</Width></MinSize>
+            <MaxSize><Height>680</Height><Width>680</Width></MaxSize>
+          </Geometry>
+          <Icons>
+            <Icon Type="Normal">./client/assets/icon-dark.png</Icon>
+            <Icon Type="RollOver">./client/assets/icon-dark.png</Icon>
+            <Icon Type="DarkNormal">./client/assets/icon-light.png</Icon>
+            <Icon Type="DarkRollOver">./client/assets/icon-light.png</Icon>
+          </Icons>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+
+    <!-- 2. Color Wheels, Levels & B&W Floating Panel -->
+    <Extension Id="com.artofufuk.tinta.wheels">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./client/studio.html?pane=wheels</MainPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle><AutoVisible>true</AutoVisible></Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>Tinta · Wheels &amp; Levels</Menu>
+          <Geometry>
+            <Size><Height>390</Height><Width>350</Width></Size>
+            <MinSize><Height>340</Height><Width>310</Width></MinSize>
+            <MaxSize><Height>580</Height><Width>520</Width></MaxSize>
+          </Geometry>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+
+    <!-- 3. Analog Film Grain, Halation & Photo Lab Floating Panel -->
+    <Extension Id="com.artofufuk.tinta.grain">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./client/studio.html?pane=grain</MainPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle><AutoVisible>true</AutoVisible></Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>Tinta · Film &amp; Grain</Menu>
+          <Geometry>
+            <Size><Height>390</Height><Width>330</Width></Size>
+            <MinSize><Height>340</Height><Width>290</Width></MinSize>
+            <MaxSize><Height>580</Height><Width>500</Width></MaxSize>
+          </Geometry>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+
+    <!-- 4. Prepress, Print Profiles & Pantone Floating Panel -->
+    <Extension Id="com.artofufuk.tinta.prepress">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./client/studio.html?pane=prepress</MainPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle><AutoVisible>true</AutoVisible></Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>Tinta · Prepress &amp; Pantone</Menu>
+          <Geometry>
+            <Size><Height>360</Height><Width>320</Width></Size>
+            <MinSize><Height>310</Height><Width>280</Width></MinSize>
+            <MaxSize><Height>560</Height><Width>480</Width></MaxSize>
+          </Geometry>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+
+    <!-- 5. Preflight & Diagnostics Floating Panel -->
+    <Extension Id="com.artofufuk.tinta.preflight">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./client/studio.html?pane=preflight</MainPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle><AutoVisible>true</AutoVisible></Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>Tinta · Preflight</Menu>
+          <Geometry>
+            <Size><Height>350</Height><Width>320</Width></Size>
+            <MinSize><Height>260</Height><Width>270</Width></MinSize>
+            <MaxSize><Height>620</Height><Width>500</Width></MaxSize>
+          </Geometry>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+
+    <!-- 6. Film Looks, Presets & Export Floating Panel -->
+    <Extension Id="com.artofufuk.tinta.looks">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./client/studio.html?pane=looks</MainPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle><AutoVisible>true</AutoVisible></Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>Tinta · Film Looks</Menu>
+          <Geometry>
+            <Size><Height>360</Height><Width>320</Width></Size>
+            <MinSize><Height>300</Height><Width>280</Width></MinSize>
+            <MaxSize><Height>580</Height><Width>480</Width></MaxSize>
+          </Geometry>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+    <!-- 7. Photoshop-Exact Selective Color & True Gradient Map Floating Panel -->
+    <Extension Id="com.artofufuk.tinta.selective">
+      <DispatchInfo>
+        <Resources>
+          <MainPath>./client/studio.html?pane=selective</MainPath>
+          <CEFCommandLine>
+            <Parameter>--enable-nodejs</Parameter>
+            <Parameter>--mixed-context</Parameter>
+          </CEFCommandLine>
+        </Resources>
+        <Lifecycle><AutoVisible>true</AutoVisible></Lifecycle>
+        <UI>
+          <Type>Panel</Type>
+          <Menu>Tinta · Selective &amp; Gradient Map</Menu>
+          <Geometry>
+            <Size><Height>410</Height><Width>330</Width></Size>
+            <MinSize><Height>350</Height><Width>290</Width></MinSize>
+            <MaxSize><Height>620</Height><Width>500</Width></MaxSize>
+          </Geometry>
+        </UI>
+      </DispatchInfo>
+    </Extension>
+  </DispatchInfoList>
+</ExtensionManifest>

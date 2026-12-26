@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en" data-ai-theme="medium-dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tinta Studio</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <main class="studio-shell">
+    <!-- 1. COLOR WHEELS, LEVELS, HSL & B&W -->
+    <div class="studio-pane" data-pane="wheels">
+      <section class="drawer-section">
+        <div class="drawer-sec-head" role="button" tabindex="0">
+          <span class="sec-title-wrap">
+            <svg class="sec-chevron" width="8" height="8" viewBox="0 0 8 8" fill="none"><path d="M1.5 2.5L4 5.5L6.5 2.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>Color Wheels</span>
+          </span>
+          <button id="btn-reset-wheels" class="drawer-link-btn" type="button">Reset</button>
+        </div>
+        <div class="wheels-row">
+          <div class="wheel-card">
+            <span class="wheel-title">Lift</span>
+            <div class="wheel-pad" data-wheel="lift"><div class="wheel-cross-h"></div><div class="wheel-cross-v"></div><div class="wheel-puck" id="puck-lift"></div></div>
+          </div>
+          <div class="wheel-card">
+            <span class="wheel-title">Gamma</span>
+            <div class="wheel-pad" data-wheel="gamma"><div class="wheel-cross-h"></div><div class="wheel-cross-v"></div><div class="wheel-puck" id="puck-gamma"></div></div>
+          </div>
+          <div class="wheel-card">
+            <span class="wheel-title">Gain</span>
+            <div class="wheel-pad" data-wheel="gain"><div class="wheel-cross-h"></div><div class="wheel-cross-v"></div><div class="wheel-puck" id="puck-gain"></div></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="drawer-section">
+        <div class="drawer-sec-head" role="button" tabindex="0">
+          <span class="sec-title-wrap">
+            <svg class="sec-chevron" width="8" height="8" viewBox="0 0 8 8" fill="none"><path d="M1.5 2.5L4 5.5L6.5 2.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>Levels &amp; Tone</span>
+          </span>
+          <button id="btn-reset-levels" class="drawer-link-btn" type="button">Reset</button>
+        </div>
+        <div class="drawer-sec-body">
+          <div class="slider-row"><span class="slider-lbl">Blacks</span><input id="sld-black" type="range" min="0" max="50" value="0" class="ai-slider" /><span id="val-black" class="slider-val">0</span></div>
+          <div class="slider-row"><span class="slider-lbl">Gamma</span><input id="sld-gamma" type="range" min="30" max="250" value="100" class="ai-slider" /><span id="val-gamma" class="slider-val">1.0</span></div>
+          <div class="slider-row"><span class="slider-lbl">Whites</span><input id="sld-white" type="range" min="0" max="50" value="0" class="ai-slider" /><span id="val-white" class="slider-val">0</span></div>
+          <div class="slider-row"><span class="slider-lbl">Shadows</span><input id="sld-shadows" type="range" min="-100" max="100" value="0" class="ai-slider" /><span id="val-shadows" class="slider-val">0</span></div>
+          <div class="slider-row"><span class="slider-lbl">Highs</span><input id="sld-highlights" type="range" min="-100" max="100" value="0" class="ai-slider" /><span id="val-highlights" class="slider-val">0</span></div>
+          <div class="slider-row"><span class="slider-lbl">Hue Shift</span><input id="sld-hue" type="range" min="-180" max="180" value="0" class="ai-slider" /><span id="val-hue" class="slider-val">0°</span></div>
+          <label class="ai-check compact" style="margin-top:2px;">
+            <input type="checkbox" id="chk-bw" />
+            <span class="ai-check-box"></span>
+            <span class="ai-label">True Black &amp; White (K-Only)</span>
+          </label>
+        </div>
+      </section>
+    </div>
+
+    <!-- 2. ANALOG FILM GRAIN, HALATION & PHOTO LAB -->
+    <div class="studio-pane" data-pane="grain">
+      <section class="drawer-section">
+        <div class="drawer-sec-head" role="button" tabindex="0">
+          <span class="sec-title-wrap">
+            <svg class="sec-chevron" width="8" height="8" viewBox="0 0 8 8" fill="none"><path d="M1.5 2.5L4 5.5L6.5 2.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>Film Grain &amp; Optics</span>
+          </span>
+          <button id="btn-reset-grain" class="drawer-link-btn" type="button">Reset</button>
+        </div>
+        <div class="drawer-sec-body">
+          <div class="grain-loupe-wrap">
+            <canvas id="grain-loupe" width="58" height="58"></canvas>
+            <div class="grain-loupe-info">
+              <strong>1:1 Film Grain Loupe</strong>
+              <span>Midtone-weighted silver halide texture + warm analog halation.</span>
+            </div>
+          </div>
+          <div class="slider-row"><span class="slider-lbl">Grain</span><input id="sld-grain-amt" type="range" min="0" max="100" value="0" class="ai-slider" /><span id="val-grain-amt" class="slider-val">0</span></div>
+          <div class="slider-row"><span class="slider-lbl">Size</span><input id="sld-grain-size" type="range" min="1" max="3" step="1" value="1" class="ai-slider" /><span id="val-grain-size" class="slider-val">1px</span></div>
+          <div class="slider-row"><span class="slider-lbl">Halation</span><input id="sld-halation" type="range" min="0" max="100" value="0" class="ai-slider" /><span id="val-halation" class="slider-val">0</span></div>
+          <div class="slider-row"><span class="slider-lbl">Vignette</span><input id="sld-vignette" type="range" min="-100" max="100" value="0" class="ai-slider" /><span id="val-vignette" class="slider-val">0</span></div>
+          <label class="ai-check compact">
+            <input type="checkbox" id="chk-grain-mono" checked />
+            <span class="ai-check-box"></span>
+            <span class="ai-label">Monochrome Silver Grain</span>
+          </label>
+        </div>
+      </section>
+
+      <section class="drawer-section">
+        <div class="drawer-sec-head" role="button" tabindex="0">
+          <span class="sec-title-wrap">
+            <svg class="sec-chevron" width="8" height="8" viewBox="0 0 8 8" fill="none"><path d="M1.5 2.5L4 5.5L6.5 2.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>Photo Color Fine-Tune</span>
+          </span>
+          <button id="btn-reset-tune" class="drawer-link-btn" type="button">Reset</button>
+        </div>
+        <div class="drawer-sec-body">
+          <label class="ai-check compact">
+            <input type="checkbox" id="chk-lum-only" />
+            <span class="ai-check-box"></span>
+            <span class="ai-label">Luminosity Curve Only</span>
+          </label>
+          <div class="slider-row"><span class="slider-lbl">Temp</span><input id="sld-temp" type="range" min="-100" max="100" value="0" class="ai-slider" /><span id="val-temp" class="slider-val">0</span></div>
+          <div class="slider-row"><span class="slider-lbl">Tint</span><input id="sld-tint" type="range" min="-100" max="100" value="0" class="ai-slider" /><span id="val-tint" class="slider-val">0</span></div>
+          <div class="slider-row"><span class="slider-lbl">Vibrance</span><input id="sld-vibrance" type="range" min="-100" max="100" value="0" class="ai-slider" /><span id="val-vibrance" class="slider-val">0</span></div>
+          <div class="slider-row"><span class="slider-lbl">Saturate</span><input id="sld-saturation" type="range" min="-100" max="100" value="0" class="ai-slider" /><span id="val-saturation" class="slider-val">0</span></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 3. PREPRESS, PRINT PROFILES & PANTONE -->
+    <div class="studio-pane" data-pane="prepress">
+      <section class="drawer-section">
+        <div class="drawer-sec-head" role="button" tabindex="0">
+          <span class="sec-title-wrap">
+            <svg class="sec-chevron" width="8" height="8" viewBox="0 0 8 8" fill="none"><path d="M1.5 2.5L4 5.5L6.5 2.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>Prepress &amp; Ink Limit</span>
+          </span>
+          <span id="til-readout" class="til-readout">0% / 300%</span>
+        </div>
+        <div class="drawer-sec-body">
+          <select id="print-profile" class="ai-select small">
+            <option value="none">No Ink Limit (Off)</option>
+            <option value="fogra39" selected>FOGRA39 Coated (300%)</option>
+            <option value="swop2">US Web SWOP v2 (300%)</option>
+            <option value="fogra29">FOGRA29 Uncoated (260%)</option>
+            <option value="newsprint">Newsprint SNAP (240%)</option>
+            <option value="japanColor">Japan Color 2001 (350%)</option>
+          </select>
+          <div class="til-bar-track">
+            <div id="til-bar-fill" class="til-bar-fill" style="width: 0%"></div>
+            <div id="til-bar-limit" class="til-bar-limit" style="left: 75%"></div>
+          </div>
+          <label class="ai-check compact">
+            <input type="checkbox" id="chk-auto-til" checked />
+            <span class="ai-check-box"></span>
+            <span class="ai-label">Auto-Clamp Total Ink (GCR)</span>
+          </label>
+          <label class="ai-check compact">
+            <input type="checkbox" id="chk-soft-proof" />
+            <span class="ai-check-box"></span>
+            <span class="ai-label">CMYK Press Soft-Proof</span>
+          </label>
+        </div>
+      </section>
+
+      <section class="drawer-section">
+        <div class="drawer-sec-head" role="button" tabindex="0">
+          <span class="sec-title-wrap">
+            <svg class="sec-chevron" width="8" height="8" viewBox="0 0 8 8" fill="none"><path d="M1.5 2.5L4 5.5L6.5 2.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>Pantone &amp; Ink Guards</span>
+          </span>
+          <span class="drawer-badge">Spot(<span id="count-spot">0</span>)</span>
+        </div>
+        <div class="drawer-sec-body">
+          <select id="spot-mode" class="ai-select small">
+            <option value="tint">Adjust Tint Only (Keep Spot)</option>
+            <option value="protect">Protect / Skip Spot Inks</option>
+            <option value="process">Convert Spot → Process (ICC)</option>
+          </select>
+          <label class="ai-check compact">
+            <input type="checkbox" id="chk-protect-k" checked />
+            <span class="ai-check-box"></span>
+            <span class="ai-label">Protect Pure K (0/0/0/100)</span>
+          </label>
+          <label class="ai-check compact">
+            <input type="checkbox" id="chk-protect-w" checked />
+            <span class="ai-check-box"></span>
+            <span class="ai-label">Protect Paper White (0/0/0/0)</span>
+          </label>
+        </div>
+      </section>
+    </div>
+
+    <!-- 4. PREFLIGHT & DIAGNOSTICS -->
+    <div class="studio-pane" data-pane="preflight">
+      <section class="drawer-section" style="flex:1; display:flex; flex-direction:column; border-bottom:none;">
+        <div class="drawer-sec-head">
+          <span class="sec-title-wrap">
+            <svg class="sec-chevron" width="8" height="8" viewBox="0 0 8 8" fill="none"><path d="M1.5 2.5L4 5.5L6.5 2.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>Preflight &amp; Warnings</span>
+          </span>
+          <span id="preflight-badge" class="drawer-badge">OK</span>
+        </div>
+        <div id="warnings-list" class="warnings-list">
+          <div class="warn-empty">All preflight checks passed</div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 5. FILM LOOKS, PRESETS & EXPORT -->
+    <div class="studio-pane" data-pane="looks">
+      <section class="drawer-section">
+        <div class="drawer-sec-head" role="button" tabindex="0">
+          <span class="sec-title-wrap">
+            <svg class="sec-chevron" width="8" height="8" viewBox="0 0 8 8" fill="none"><path d="M1.5 2.5L4 5.5L6.5 2.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>Film &amp; Print Looks</span>
+          </span>
+          <button id="btn-lang" class="drawer-link-btn" type="button">EN</button>
+        </div>
+        <div class="drawer-sec-body">
+          <div id="looks-grid" class="looks-grid"></div>
+        </div>
+      </section>
+      <section class="drawer-section">
+        <div class="drawer-sec-head" role="button" tabindex="0">
+          <span class="sec-title-wrap">
+            <svg class="sec-chevron" width="8" height="8" viewBox="0 0 8 8" fill="none"><path d="M1.5 2.5L4 5.5L6.5 2.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>Export &amp; Display</span>
+          </span>
+        </div>
+        <div class="drawer-sec-body">
+          <div class="drawer-btn-row">
+            <button id="btn-save-acv" class="ai-mini-btn flex1">Export Photoshop .acv</button>
+          </div>
+          <div class="drawer-mini-checks">
+            <label class="ai-check compact"><input type="checkbox" id="chk-preview" checked /><span class="ai-check-box"></span><span class="ai-label">Live Preview</span></label>
+            <label class="ai-check compact"><input type="checkbox" id="chk-histogram" checked /><span class="ai-check-box"></span><span class="ai-label">Histogram</span></label>
+            <label class="ai-check compact"><input type="checkbox" id="chk-overlay" checked /><span class="ai-check-box"></span><span class="ai-label">All Ch</span></label>
+          </div>
+        </div>
+      </section>
+    </div>
+    <!-- 6. PHOTOSHOP-EXACT SELECTIVE COLOR & TRUE VECTOR GRADIENT MAP -->
+    <div class="studio-pane" data-pane="selective">
+      <section class="drawer-section">
+        <div class="drawer-sec-head" role="button" tabindex="0">
+          <span class="sec-title-wrap">
+            <svg class="sec-chevron" width="8" height="8" viewBox="0 0 8 8" fill="none"><path d="M1.5 2.5L4 5.5L6.5 2.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>Selective Color</span>
+          </span>
+          <button id="btn-reset-sel" class="drawer-link-btn" type="button">Reset</button>
+        </div>
+        <div class="drawer-sec-body">
+          <select id="sel-range" class="ai-select small">
+            <option value="reds">Reds</option>
+            <option value="yellows">Yellows</option>
+            <option value="greens">Greens</option>
+            <option value="cyans">Cyans</option>
+            <option value="blues">Blues</option>
+            <option value="magentas">Magentas</option>
+            <option value="whites">Whites</option>
+            <option value="neutrals">Neutrals</option>
+            <option value="blacks">Blacks</option>
+          </select>
+          <div class="slider-row"><span class="slider-lbl">Cyan</span><input id="sld-sel-c" type="range" min="-100" max="100" value="0" class="ai-slider" /><span id="val-sel-c" class="slider-val">0%</span></div>
+          <div class="slider-row"><span class="slider-lbl">Magenta</span><input id="sld-sel-m" type="range" min="-100" max="100" value="0" class="ai-slider" /><span id="val-sel-m" class="slider-val">0%</span></div>
+          <div class="slider-row"><span class="slider-lbl">Yellow</span><input id="sld-sel-y" type="range" min="-100" max="100" value="0" class="ai-slider" /><span id="val-sel-y" class="slider-val">0%</span></div>
+          <div class="slider-row"><span class="slider-lbl">Black</span><input id="sld-sel-k" type="range" min="-100" max="100" value="0" class="ai-slider" /><span id="val-sel-k" class="slider-val">0%</span></div>
+        </div>
+      </section>
+
+      <section class="drawer-section">
+        <div class="drawer-sec-head" role="button" tabindex="0">
+          <span class="sec-title-wrap">
+            <svg class="sec-chevron" width="8" height="8" viewBox="0 0 8 8" fill="none"><path d="M1.5 2.5L4 5.5L6.5 2.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>Gradient Map (Duotone / Tritone)</span>
+          </span>
+          <button id="btn-reset-gm" class="drawer-link-btn" type="button">Reset</button>
+        </div>
+        <div class="drawer-sec-body">
+          <div class="drawer-mini-checks">
+            <label class="ai-check compact"><input type="checkbox" id="chk-gm-on" /><span class="ai-check-box"></span><span class="ai-label">Enable Gradient Map</span></label>
+            <label class="ai-check compact"><input type="checkbox" id="chk-gm-rev" /><span class="ai-check-box"></span><span class="ai-label">Reverse</span></label>
+          </div>
+          <div id="gm-bar" class="gm-preview-bar"></div>
+          <div class="gm-stops-row">
+            <label class="gm-stop"><span>Shad</span><input type="color" id="gm-c0" value="#162238" /></label>
+            <label class="gm-stop"><span>Mid</span><input type="color" id="gm-c1" value="#c85a6a" /></label>
+            <label class="gm-stop"><span>High</span><input type="color" id="gm-c2" value="#f5e6c8" /></label>
+          </div>
+          <div class="slider-row"><span class="slider-lbl">Mix</span><input id="sld-gm-mix" type="range" min="0" max="100" value="100" class="ai-slider" /><span id="val-gm-mix" class="slider-val">100%</span></div>
+          <div id="gm-presets" class="looks-grid"></div>
+        </div>
+      </section>
+
+      <section class="drawer-section" style="border-bottom:none;">
+        <div class="drawer-sec-head" role="button" tabindex="0">
+          <span class="sec-title-wrap">
+            <svg class="sec-chevron" width="8" height="8" viewBox="0 0 8 8" fill="none"><path d="M1.5 2.5L4 5.5L6.5 2.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span>Illustrator Swatches</span>
+          </span>
+        </div>
+        <div class="drawer-sec-body">
+          <button id="btn-harvest-swatches" class="ai-mini-btn full" type="button">Save Graded Palette to Swatches</button>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="js/CSInterface.js"></script>
+  <script src="js/curve-math.js"></script>
+  <script src="js/studio.js"></script>
+</body>
+</html>

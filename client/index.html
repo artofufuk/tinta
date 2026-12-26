@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en" data-ai-theme="medium-dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tinta</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <main class="ai-dialog" id="tinta-panel">
+    <!-- TOP ILLUSTRATOR HEADER STRIP -->
+    <header class="ai-topbar">
+      <div class="topbar-left">
+        <button id="btn-refresh" class="ai-tool-btn" title="Hide/Show Selection Edges & Rescan">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+            <rect x="3" y="3" width="10" height="10" stroke="currentColor" stroke-width="1.2"/>
+            <rect x="1.5" y="1.5" width="2.4" height="2.4" fill="currentColor"/>
+            <rect x="12.1" y="1.5" width="2.4" height="2.4" fill="currentColor"/>
+            <rect x="1.5" y="12.1" width="2.4" height="2.4" fill="currentColor"/>
+            <rect x="12.1" y="12.1" width="2.4" height="2.4" fill="currentColor"/>
+          </svg>
+        </button>
+
+        <div class="mode-segment" role="group" aria-label="Color Mode">
+          <button type="button" id="btn-mode-cmyk" class="mode-seg-btn active">CMYK</button>
+          <button type="button" id="btn-mode-rgb" class="mode-seg-btn">RGB</button>
+        </div>
+      </div>
+
+      <div class="topbar-io">
+        <label class="ai-num-field" title="Input Value">
+          <span class="ai-num-label" data-i18n="input">In</span>
+          <input id="input-x" type="number" min="0" max="100" step="1" value="0" />
+          <span class="ai-num-unit" id="unit-x">%</span>
+        </label>
+        <label class="ai-num-field" title="Output Value">
+          <span class="ai-num-label" data-i18n="output">Out</span>
+          <input id="input-y" type="number" min="0" max="100" step="1" value="0" />
+          <span class="ai-num-unit" id="unit-y">%</span>
+        </label>
+      </div>
+
+      <div class="topbar-right">
+        <button id="btn-auto" class="ai-tool-btn text-btn" data-i18n="autoShort" title="Auto-Contrast from Selection">Auto</button>
+        <button id="btn-compare" class="ai-tool-btn" title="Hold to Compare Before / After (Space)">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+            <path d="M1.5 8C3.2 4.8 5.4 3.5 8 3.5C10.6 3.5 12.8 4.8 14.5 8C12.8 11.2 10.6 12.5 8 12.5C5.4 12.5 3.2 11.2 1.5 8Z" stroke="currentColor" stroke-width="1.25"/>
+            <circle cx="8" cy="8" r="2.2" fill="currentColor"/>
+          </svg>
+        </button>
+        <button id="btn-warnings" class="ai-warn-pill" title="Open Preflight Window" hidden>
+          <span class="warn-dot"></span>
+          <span id="warn-count">0</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- MAIN SQUARE WORKSPACE GRID -->
+    <div class="dialog-body">
+      <div class="dialog-grid">
+        <!-- LEFT COLUMN: 1-Click Channel Strip + White Curve Graph + Save/Load -->
+        <div class="left-col">
+          <div id="channel-strip" class="channel-strip" role="tablist" aria-label="Color Channels"></div>
+          <div class="graph-stage" id="canvas-frame">
+            <canvas id="curve-canvas" width="256" height="256" tabindex="0" aria-label="Tone Curve Graph"></canvas>
+          </div>
+          <div class="bottom-left-bar">
+            <button id="btn-save" class="ai-pill" data-i18n="saveCurve">Save Curve</button>
+            <button id="btn-load" class="ai-pill" data-i18n="load">Load</button>
+            <button id="btn-help" class="ai-circle-btn" title="Open Film Looks & Export Window">?</button>
+            <input type="file" id="file-load-input" accept=".json,.tinta.json,.acv" hidden />
+          </div>
+        </div>
+
+        <!-- RIGHT COLUMN: Targets, Smooth/Linear, 5% Step, Reset, OK/Cancel -->
+        <aside class="right-col">
+          <div class="right-top">
+            <div class="check-group">
+              <label class="ai-check">
+                <input type="checkbox" id="chk-fill" checked />
+                <span class="ai-check-box"></span>
+                <span class="ai-label"><span data-i18n="fill">Fill</span>(<span id="count-fill">0</span>)</span>
+              </label>
+              <label class="ai-check">
+                <input type="checkbox" id="chk-stroke" checked />
+                <span class="ai-check-box"></span>
+                <span class="ai-label"><span data-i18n="stroke">Stroke</span>(<span id="count-stroke">0</span>)</span>
+              </label>
+              <label class="ai-check">
+                <input type="checkbox" id="chk-gradient" checked />
+                <span class="ai-check-box"></span>
+                <span class="ai-label"><span data-i18n="gradientsShort">Grad</span>(<span id="count-gradient">0</span>)</span>
+              </label>
+              <label class="ai-check">
+                <input type="checkbox" id="chk-text" checked />
+                <span class="ai-check-box"></span>
+                <span class="ai-label"><span data-i18n="text">Text</span>(<span id="count-text">0</span>)</span>
+              </label>
+              <label class="ai-check" title="Linked Placed Photos (Photoshop-quality pixel curves)">
+                <input type="checkbox" id="chk-photo" checked />
+                <span class="ai-check-box"></span>
+                <span class="ai-label"><span data-i18n="photo">Photo</span>(<span id="count-photo">0</span>)</span>
+              </label>
+            </div>
+
+            <div class="ai-divider"></div>
+
+            <div class="radio-group">
+              <label class="ai-radio">
+                <input type="radio" name="interp" id="mode-smooth" value="smooth" checked />
+                <span class="ai-radio-dot"></span>
+                <span class="ai-label" data-i18n="smooth">Smooth</span>
+              </label>
+              <label class="ai-radio">
+                <input type="radio" name="interp" id="mode-linear" value="linear" />
+                <span class="ai-radio-dot"></span>
+                <span class="ai-label" data-i18n="linear">Linear</span>
+              </label>
+            </div>
+
+            <label class="ai-step-check" id="step-check-wrap" title="Quantize output values into clean steps">
+              <input type="checkbox" id="chk-snap" />
+              <span class="ai-step-box" aria-hidden="true"></span>
+              <span class="ai-label" id="snap-label" data-i18n="snap5">5% Step</span>
+            </label>
+
+            <div class="pill-stack">
+              <button id="btn-reset-ch" class="ai-pill full" data-i18n="resetChannel">Reset</button>
+              <button id="btn-reset-all" class="ai-pill full" data-i18n="resetAll">Reset All</button>
+            </div>
+          </div>
+
+          <div class="right-bottom">
+            <button id="btn-apply" class="ai-pill ai-pill-primary full" data-i18n="ok">OK</button>
+            <button id="btn-cancel" class="ai-pill full" data-i18n="cancel">Cancel</button>
+          </div>
+        </aside>
+      </div>
+    </div>
+
+    <!-- DUCTUS-STYLE BOTTOM STUDIO LAUNCHER BAR (Each icon opens its own floating Illustrator panel!) -->
+    <footer class="ai-bottom-bar" role="toolbar" aria-label="Tinta Studio Panels">
+      <div class="dock-icons">
+        <button class="dock-btn" data-ext="com.artofufuk.tinta.wheels" title="Open Color Wheels, Levels &amp; B&amp;W Window">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+            <circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.2"/>
+            <path d="M8 2.5A5.5 5.5 0 0 1 8 13.5Z" fill="currentColor"/>
+          </svg>
+        </button>
+        <button class="dock-btn" data-ext="com.artofufuk.tinta.selective" title="Open Selective Color (9-Range) &amp; Vector Gradient Map Window">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+            <rect x="2" y="3.5" width="12" height="9" rx="1" stroke="currentColor" stroke-width="1.2"/>
+            <rect x="3.5" y="5" width="3" height="6" fill="currentColor" opacity="0.9"/>
+            <rect x="6.5" y="5" width="3" height="6" fill="currentColor" opacity="0.45"/>
+            <rect x="9.5" y="5" width="3" height="6" fill="currentColor" opacity="0.15"/>
+          </svg>
+        </button>
+        <button class="dock-btn" data-ext="com.artofufuk.tinta.grain" title="Open Analog Film Grain, Halation &amp; Photo Lab Window">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+            <circle cx="4" cy="4" r="1.1" fill="currentColor"/>
+            <circle cx="8" cy="4" r="1.1" fill="currentColor"/>
+            <circle cx="12" cy="4" r="1.1" fill="currentColor"/>
+            <circle cx="6" cy="8" r="1.1" fill="currentColor"/>
+            <circle cx="10" cy="8" r="1.1" fill="currentColor"/>
+            <circle cx="4" cy="12" r="1.1" fill="currentColor"/>
+            <circle cx="8" cy="12" r="1.1" fill="currentColor"/>
+            <circle cx="12" cy="12" r="1.1" fill="currentColor"/>
+          </svg>
+        </button>
+        <button class="dock-btn" data-ext="com.artofufuk.tinta.prepress" title="Open Prepress, Print Profiles &amp; Pantone Window">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+            <path d="M8 2L13.5 8L8 14L2.5 8L8 2Z" stroke="currentColor" stroke-width="1.2"/>
+            <circle cx="8" cy="8" r="1.8" fill="currentColor"/>
+          </svg>
+        </button>
+        <button class="dock-btn" data-ext="com.artofufuk.tinta.preflight" title="Open Preflight Diagnostics &amp; Warnings Window">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+            <path d="M8 2.5L14 13H2L8 2.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
+            <path d="M8 6.5V9.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>
+            <circle cx="8" cy="11.3" r="0.8" fill="currentColor"/>
+          </svg>
+          <span id="dock-warn-badge" class="dock-badge" hidden>0</span>
+        </button>
+        <span class="ai-footer-sep"></span>
+        <button class="dock-btn" data-ext="com.artofufuk.tinta.looks" title="Open Film Looks, Presets &amp; Export Window">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+            <path d="M8 2L9.5 6.5L14 8L9.5 9.5L8 14L6.5 9.5L2 8L6.5 6.5L8 2Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+      <div class="dock-right">
+        <span id="status-text" class="dock-status">Ready</span>
+      </div>
+    </footer>
+  </main>
+
+  <script src="js/CSInterface.js"></script>
+  <script src="js/curve-math.js"></script>
+  <script src="js/acv-codec.js"></script>
+  <script src="js/raster-engine.js"></script>
+  <script src="js/curve-canvas.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
