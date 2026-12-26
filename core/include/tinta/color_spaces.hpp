@@ -41,7 +41,7 @@ inline float clampf(float v, float lo, float hi) {
 }
 
 inline uint8_t clampByte(float v) {
-    if (v <= 0.0f) return 0;
+    if (!(v > 0.0f)) return 0; // also NaN
     if (v >= 255.0f) return 255;
     return static_cast<uint8_t>(v + 0.5f);
 }

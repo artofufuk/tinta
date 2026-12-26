@@ -64,7 +64,8 @@ bool decodeACV(const uint8_t* data, size_t size, ACVFile& out) {
             offset += 4;
             pts.push_back({clampf(inX / 255.0f, 0.0f, 1.0f), clampf(outY / 255.0f, 0.0f, 1.0f)});
         }
-        std::sort(pts.begin(), pts.end(), [](const Point2D& a, const Point2D& b) { return a.x < b.x; });
+        std::stable_sort(pts.begin(), pts.end(), [](const Point2D& a, const Point2D& b) { return a.x < b.x; });
+        if (pts.size() < 2) pts = {{0.0f, 0.0f}, {1.0f, 1.0f}};
         out.curves.push_back(std::move(pts));
     }
     return true;

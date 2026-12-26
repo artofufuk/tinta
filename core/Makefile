@@ -1,24 +1,35 @@
-CXX ?= clang++
+CXX ?= c++
 CXXFLAGS := -std=c++20 -O3 -Wall -Wextra -pthread -Iinclude
-LIB_SRCS := src/color_spaces.cpp src/curves.cpp src/acv_codec.cpp src/pixel_pipeline.cpp src/preflight.cpp
-HEADERS := include/tinta/color_spaces.hpp include/tinta/curves.hpp include/tinta/acv_codec.hpp include/tinta/pixel_pipeline.hpp include/tinta/preflight.hpp
+BUILD := build/make
 OUT := ../bin/tinta-core
 TEST_OUT := ../bin/tinta-core-tests
+
+LIB_OBJS := $(patsubst src/%.cpp,$(BUILD)/%.o,$(filter-out src/main.cpp,$(wildcard src/*.cpp)))
+OBJS := $(LIB_OBJS) $(BUILD)/main.o $(BUILD)/core_tests.o
 
 .PHONY: all test clean
 
 all: $(OUT)
 
-$(OUT): $(LIB_SRCS) src/main.cpp $(HEADERS)
-	@mkdir -p ../bin
-	$(CXX) $(CXXFLAGS) $(LIB_SRCS) src/main.cpp -o $(OUT)
+$(OUT): $(LIB_OBJS) $(BUILD)/main.o | ../bin
+	$(CXX) $(CXXFLAGS) $^ -o $@
+
+$(TEST_OUT): $(LIB_OBJS) $(BUILD)/core_tests.o | ../bin
+	$(CXX) $(CXXFLAGS) $^ -o $@
+
+$(BUILD)/%.o: src/%.cpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
+
+$(BUILD)/%.o: tests/%.cpp | $(BUILD)
+	$(CXX) $(CXXFLAGS) -MMD -MP -c $< -o $@
+
+../bin $(BUILD):
+	@mkdir -p $@
 
 test: $(TEST_OUT)
 	$(TEST_OUT)
 
-$(TEST_OUT): $(LIB_SRCS) src/test_core.cpp $(HEADERS)
-	@mkdir -p ../bin
-	$(CXX) $(CXXFLAGS) $(LIB_SRCS) src/test_core.cpp -o $(TEST_OUT)
-
 clean:
-	rm -f $(OUT) $(TEST_OUT)
+	rm -rf $(BUILD) $(OUT) $(TEST_OUT)
+
+-include $(OBJS:.o=.d)

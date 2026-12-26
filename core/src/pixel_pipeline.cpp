@@ -1,301 +1,393 @@
 #include "tinta/pixel_pipeline.hpp"
+#include "tinta/parallel.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <thread>
 #include <vector>
 
 namespace tinta {
 
 namespace {
 constexpr float PI = 3.14159265358979323846f;
+constexpr int MIN_PIXELS_PER_THREAD = 16384;
 
-inline void wheelVec(float wx, float wy, float out[3]) {
-    float rad = std::min(1.0f, std::hypot(wx, wy));
-    if (rad < 0.01f) { out[0] = out[1] = out[2] = 0.0f; return; }
-    float deg = std::fmod(std::atan2(-wy, wx) * 180.0f / PI + 360.0f, 360.0f);
-    float rgb[3];
-    hueToRgbUnit(deg, rgb);
-    float avg = (rgb[0] + rgb[1] + rgb[2]) / 3.0f;
-    out[0] = (rgb[0] - avg) * rad;
-    out[1] = (rgb[1] - avg) * rad;
-    out[2] = (rgb[2] - avg) * rad;
+inline float luma(float r, float g, float b) {
+    return 0.2126f * r + 0.7152f * g + 0.0722f * b;
 }
 
-struct PreparedContext {
-    uint8_t masterU8[LUT_SIZE]{};
-    uint8_t lutR[LUT_SIZE]{}, lutG[LUT_SIZE]{}, lutB[LUT_SIZE]{};
-    float temp, tint, vib, sat, tilNorm;
-    bool hasTempTint, hasVibSat, hasHue, hasWheels, hasSel, hasGm, hasVig;
-    std::array<float, 9> hueMat{};
-    float wL[3]{}, wG[3]{}, wH[3]{};
-    float gmMix, grainAmt, halAmt, vigAmt;
-    int grainSize;
-    float cx, cy, invMaxDist2;
+std::array<float, 3> wheelVector(float x, float y) {
+    const float radius = std::min(1.0f, std::hypot(x, y));
+    if (radius < 0.01f) return {0.0f, 0.0f, 0.0f};
+    float rgb[3];
+    hueToRgbUnit(std::fmod(std::atan2(-y, x) * 180.0f / PI + 360.0f, 360.0f), rgb);
+    const float avg = (rgb[0] + rgb[1] + rgb[2]) / 3.0f;
+    return {(rgb[0] - avg) * radius, (rgb[1] - avg) * radius, (rgb[2] - avg) * radius};
+}
+
+// Everything that is the same for every pixel, worked out once per image
+struct Context {
+    std::array<uint8_t, LUT_SIZE> master{}, lutR{}, lutG{}, lutB{};
+    float til = 0.0f; // percent, 0 when off
+    float temp = 0.0f, tint = 0.0f, vibrance = 0.0f, saturation = 0.0f;
+    bool hasTempTint = false, hasVibSat = false, hasHue = false, hasSplit = false;
+    bool hasWheels = false, hasGradientMap = false, hasVignette = false;
+    std::array<float, 9> hue{};
+    float bwR = 0.0f, bwG = 0.0f, bwB = 0.0f;
+    std::array<float, 3> shadowRgb{}, highlightRgb{};
+    float shadowAmount = 0.0f, highlightAmount = 0.0f, splitPivot = 0.5f;
+    std::array<float, 3> lift{}, gamma{}, gain{};
+    float halation = 0.0f;
+    float gradientMix = 0.0f;
+    float vignette = 0.0f, centerX = 0.0f, centerY = 0.0f, invMaxDist2 = 1.0f;
+    float grain = 0.0f;
+    int grainCell = 1;
 };
 
-PreparedContext prepareContext(int width, int height, const GradeParams& p) {
-    PreparedContext ctx{};
+Context makeContext(int width, int height, const GradeParams& p) {
+    Context c;
     for (int i = 0; i < LUT_SIZE; ++i) {
-        ctx.masterU8[i] = clampByte(p.lutMaster[i] * 255.0f);
-        ctx.lutR[i] = clampByte(p.lut0[i] * 255.0f);
-        ctx.lutG[i] = clampByte(p.lut1[i] * 255.0f);
-        ctx.lutB[i] = clampByte(p.lut2[i] * 255.0f);
+        c.master[i] = clampByte(p.lutMaster[i] * 255.0f);
+        c.lutR[i] = clampByte(p.lut0[i] * 255.0f);
+        c.lutG[i] = clampByte(p.lut1[i] * 255.0f);
+        c.lutB[i] = clampByte(p.lut2[i] * 255.0f);
     }
-    ctx.temp = p.temp / 100.0f;
-    ctx.tint = p.tint / 100.0f;
-    ctx.vib = p.vibrance / 100.0f;
-    ctx.sat = p.saturation / 100.0f;
-    ctx.hasTempTint = std::fabs(ctx.temp) > 1e-4f || std::fabs(ctx.tint) > 1e-4f;
-    ctx.hasVibSat = std::fabs(ctx.vib) > 1e-4f || std::fabs(ctx.sat) > 1e-4f;
-    ctx.tilNorm = (p.autoClampTil && p.til > 0.0f && p.til < 400.0f) ? p.til / 100.0f : 0.0f;
-    ctx.hasHue = std::fabs(p.hueShift) > 0.5f;
-    if (ctx.hasHue) ctx.hueMat = buildHueRotationMatrix(p.hueShift);
+    c.til = (p.autoClampTil && p.til > 0.0f && p.til < 400.0f) ? p.til : 0.0f;
 
-    wheelVec(p.wheels.liftX, p.wheels.liftY, ctx.wL);
-    wheelVec(p.wheels.gammaX, p.wheels.gammaY, ctx.wG);
-    wheelVec(p.wheels.gainX, p.wheels.gainY, ctx.wH);
-    ctx.hasWheels = (std::fabs(ctx.wL[0]) + std::fabs(ctx.wL[1]) + std::fabs(ctx.wG[0]) + std::fabs(ctx.wG[1]) + std::fabs(ctx.wH[0]) + std::fabs(ctx.wH[1])) > 1e-3f;
+    c.temp = p.temp / 100.0f;
+    c.tint = p.tint / 100.0f;
+    c.vibrance = p.vibrance / 100.0f;
+    c.saturation = p.saturation / 100.0f;
+    c.hasTempTint = std::fabs(c.temp) > 1e-4f || std::fabs(c.tint) > 1e-4f;
+    c.hasVibSat = std::fabs(c.vibrance) > 1e-4f || std::fabs(c.saturation) > 1e-4f;
+    c.hasHue = std::fabs(p.hueShift) > 0.5f;
+    if (c.hasHue) c.hue = buildHueRotationMatrix(p.hueShift);
 
-    ctx.hasSel = p.selective.active;
-    ctx.hasGm = p.gradientMap.enabled && p.gradientMap.mix > 0.0f;
-    ctx.gmMix = clampf(p.gradientMap.mix / 100.0f, 0.0f, 1.0f);
-    ctx.grainAmt = p.grain.amount > 0.0f ? (p.grain.amount / 100.0f) * 52.0f : 0.0f;
-    ctx.grainSize = p.grain.size >= 3 ? 3 : (p.grain.size >= 2 ? 2 : 1);
-    ctx.halAmt = p.grain.halation > 0.0f ? p.grain.halation / 100.0f : 0.0f;
-    ctx.vigAmt = p.grain.vignette / 100.0f;
-    ctx.hasVig = std::fabs(ctx.vigAmt) > 1e-4f;
-    ctx.cx = width * 0.5f;
-    ctx.cy = height * 0.5f;
-    ctx.invMaxDist2 = 1.0f / std::max(1.0f, ctx.cx * ctx.cx + ctx.cy * ctx.cy);
-    return ctx;
+    const float mix = p.blackWhite.r + p.blackWhite.g + p.blackWhite.b;
+    const float norm = mix > 1e-4f ? 1.0f / mix : 1.0f;
+    c.bwR = p.blackWhite.r * norm;
+    c.bwG = p.blackWhite.g * norm;
+    c.bwB = p.blackWhite.b * norm;
+
+    c.hasSplit = p.splitTone.enabled && (p.splitTone.shadowSat > 0.0f || p.splitTone.highlightSat > 0.0f);
+    if (c.hasSplit) {
+        hueToRgbUnit(p.splitTone.shadowHue, c.shadowRgb.data());
+        hueToRgbUnit(p.splitTone.highlightHue, c.highlightRgb.data());
+        c.shadowAmount = std::max(0.0f, p.splitTone.shadowSat) / 100.0f * 0.42f;
+        c.highlightAmount = std::max(0.0f, p.splitTone.highlightSat) / 100.0f * 0.42f;
+        c.splitPivot = clampf(0.5f - p.splitTone.balance / 200.0f, 0.15f, 0.85f);
+    }
+
+    c.lift = wheelVector(p.wheels.liftX, p.wheels.liftY);
+    c.gamma = wheelVector(p.wheels.gammaX, p.wheels.gammaY);
+    c.gain = wheelVector(p.wheels.gainX, p.wheels.gainY);
+    for (const auto* wheel : {&c.lift, &c.gamma, &c.gain}) {
+        for (float v : *wheel) c.hasWheels = c.hasWheels || v != 0.0f;
+    }
+
+    c.halation = std::max(0.0f, p.grain.halation) / 100.0f;
+    c.hasGradientMap = p.gradientMap.enabled && p.gradientMap.mix > 0.0f;
+    c.gradientMix = clampf(p.gradientMap.mix / 100.0f, 0.0f, 1.0f);
+
+    c.vignette = p.grain.vignette / 100.0f;
+    c.hasVignette = std::fabs(c.vignette) > 1e-4f;
+    c.centerX = static_cast<float>(width) * 0.5f;
+    c.centerY = static_cast<float>(height) * 0.5f;
+    c.invMaxDist2 = 1.0f / std::max(1.0f, c.centerX * c.centerX + c.centerY * c.centerY);
+
+    // Grain cells are 1-3 pixels of the full-resolution photo. In a smaller preview a cell can
+    // fall below one pixel; averaging the cells a pixel covers leaves proportionally less noise.
+    const float cell = static_cast<float>(std::clamp(p.grain.size, 1, 3)) * clampf(p.pixelScale, 0.001f, 1.0f);
+    c.grainCell = std::max(1, static_cast<int>(cell + 0.5f));
+    c.grain = std::max(0.0f, p.grain.amount) / 100.0f * 52.0f * std::min(1.0f, cell);
+    return c;
 }
 
-void gradeRows(const uint8_t* src, uint8_t* dst, int width, int yStart, int yEnd,
-               const GradeParams& p, const PreparedContext& ctx) {
-    for (int py = yStart; py < yEnd; ++py) {
-        const size_t rowBase = static_cast<size_t>(py) * static_cast<size_t>(width) * 4;
-        for (int px = 0; px < width; ++px) {
-            const size_t off = rowBase + static_cast<size_t>(px) * 4;
-            const uint8_t a = src[off + 3];
-            dst[off + 3] = a;
-            if (a == 0) {
-                dst[off] = src[off]; dst[off + 1] = src[off + 1]; dst[off + 2] = src[off + 2];
-                continue;
-            }
+// One row of pixels as three planes, so that each stage is a plain loop the compiler can vectorize
+struct Row {
+    float* r;
+    float* g;
+    float* b;
+    int width;
+};
 
-            float r = src[off], g = src[off + 1], b = src[off + 2];
+void loadCurvesRGB(const uint8_t* src, const Row& row, const Context& c) {
+    for (int x = 0; x < row.width; ++x, src += 4) {
+        row.r[x] = c.lutR[src[0]];
+        row.g[x] = c.lutG[src[1]];
+        row.b[x] = c.lutB[src[2]];
+    }
+}
 
-            // 1. Tone Curves
-            if (p.luminosityOnly) {
-                float y0 = 0.2126f * r + 0.7152f * g + 0.0722f * b;
-                float y1 = p.isCMYK ? (255.0f - ctx.masterU8[clampByte(255.0f - y0)]) : static_cast<float>(ctx.masterU8[clampByte(y0)]);
-                float d = y1 - y0;
-                r += d; g += d; b += d;
-                float mn = std::min(r, std::min(g, b));
-                float mx = std::max(r, std::max(g, b));
-                if (mn < 0.0f && y1 > mn) {
-                    float sc = y1 / (y1 - mn);
-                    r = y1 + (r - y1) * sc; g = y1 + (g - y1) * sc; b = y1 + (b - y1) * sc;
-                }
-                if (mx > 255.0f && mx > y1) {
-                    float sc = (255.0f - y1) / (mx - y1);
-                    r = y1 + (r - y1) * sc; g = y1 + (g - y1) * sc; b = y1 + (b - y1) * sc;
-                }
-            } else if (!p.isCMYK) {
-                r = ctx.lutR[src[off]];
-                g = ctx.lutG[src[off + 1]];
-                b = ctx.lutB[src[off + 2]];
-            } else {
-                float rn = r / 255.0f, gn = g / 255.0f, bn = b / 255.0f;
-                float kIn = 1.0f - std::max(rn, std::max(gn, bn));
-                float inv = kIn < 0.999f ? 1.0f / (1.0f - kIn) : 0.0f;
-                float cOut = p.lut0[clampByte((1.0f - rn - kIn) * inv * 255.0f)];
-                float mOut = p.lut1[clampByte((1.0f - gn - kIn) * inv * 255.0f)];
-                float yOut = p.lut2[clampByte((1.0f - bn - kIn) * inv * 255.0f)];
-                float kOut = p.lut3[clampByte(kIn * 255.0f)];
-                if (ctx.tilNorm > 0.0f && (cOut + mOut + yOut + kOut) > ctx.tilNorm) {
-                    float cmyS = cOut + mOut + yOut;
-                    float bud = std::max(0.0f, ctx.tilNorm - kOut);
-                    if (cmyS > 1e-4f) {
-                        float sc = bud / cmyS;
-                        cOut *= sc; mOut *= sc; yOut *= sc;
-                    }
-                }
-                float kInv = 1.0f - kOut;
-                r = 255.0f * (1.0f - cOut) * kInv;
-                g = 255.0f * (1.0f - mOut) * kInv;
-                b = 255.0f * (1.0f - yOut) * kInv;
-            }
+// Ink share (max - channel) / max of a pixel as a curve index, rounded in whole numbers
+inline int inkIndex(int max, int channel) {
+    return max > 0 ? (510 * (max - channel) + max) / (2 * max) : 0;
+}
 
-            // 2. Temp & Tint
-            if (ctx.hasTempTint) {
-                float yl = (0.2126f * r + 0.7152f * g + 0.0722f * b) / 255.0f;
-                float w = 1.0f - (2.0f * yl - 1.0f) * (2.0f * yl - 1.0f);
-                r += (ctx.temp * 36.0f + ctx.tint * 14.0f) * w;
-                g += (-ctx.tint * 28.0f) * w;
-                b += (-ctx.temp * 36.0f + ctx.tint * 14.0f) * w;
-            }
+void loadCurvesCMYK(const uint8_t* src, const Row& row, const Context& c, const GradeParams& p) {
+    for (int x = 0; x < row.width; ++x, src += 4) {
+        const int max = std::max(src[0], std::max(src[1], src[2]));
+        CMYK ink{p.lut0[inkIndex(max, src[0])] * 100.0f,
+                 p.lut1[inkIndex(max, src[1])] * 100.0f,
+                 p.lut2[inkIndex(max, src[2])] * 100.0f,
+                 p.lut3[255 - max] * 100.0f};
+        if (c.til > 0.0f) ink = enforceTIL(ink, c.til, p.maxK);
+        const float paper = 255.0f * (1.0f - ink.k / 100.0f);
+        row.r[x] = (1.0f - ink.c / 100.0f) * paper;
+        row.g[x] = (1.0f - ink.m / 100.0f) * paper;
+        row.b[x] = (1.0f - ink.y / 100.0f) * paper;
+    }
+}
 
-            // 3. Vibrance & Saturation
-            if (ctx.hasVibSat) {
-                float luma = 0.2126f * r + 0.7152f * g + 0.0722f * b;
-                float mx = std::max(r, std::max(g, b));
-                float mn = std::min(r, std::min(g, b));
-                float curSat = mx > 0.0f ? (mx - mn) / mx : 0.0f;
-                float skin = (r > g && g > b) ? 0.65f : 1.0f;
-                float fac = 1.0f + ctx.sat + ctx.vib * (1.0f - curSat) * skin;
-                r = luma + (r - luma) * fac;
-                g = luma + (g - luma) * fac;
-                b = luma + (b - luma) * fac;
-            }
-
-            // 4. Hue Shift
-            if (ctx.hasHue) {
-                const auto& m = ctx.hueMat;
-                float hr = m[0] * r + m[1] * g + m[2] * b;
-                float hg = m[3] * r + m[4] * g + m[5] * b;
-                float hb = m[6] * r + m[7] * g + m[8] * b;
-                r = hr; g = hg; b = hb;
-            }
-
-            // 5. True B&W
-            if (p.bwEnabled) {
-                float gr = 0.299f * r + 0.587f * g + 0.114f * b;
-                r = g = b = gr;
-            }
-
-            // 6. 3-Way Wheels
-            if (ctx.hasWheels) {
-                float lw = clampf((0.2126f * r + 0.7152f * g + 0.0722f * b) / 255.0f, 0.0f, 1.0f);
-                float mL = (1.0f - lw) * (1.0f - lw) * 85.0f;
-                float mG = 4.0f * lw * (1.0f - lw) * 75.0f;
-                float mH = lw * lw * 85.0f;
-                r += ctx.wL[0] * mL + ctx.wG[0] * mG + ctx.wH[0] * mH;
-                g += ctx.wL[1] * mL + ctx.wG[1] * mG + ctx.wH[1] * mH;
-                b += ctx.wL[2] * mL + ctx.wG[2] * mG + ctx.wH[2] * mH;
-            }
-
-            // 7. Selective Color (9 ranges)
-            if (ctx.hasSel) {
-                float sr = r / 255.0f, sg = g / 255.0f, sb = b / 255.0f;
-                float mxS = std::max(sr, std::max(sg, sb));
-                float mnS = std::min(sr, std::min(sg, sb));
-                float dC = 0, dM = 0, dY = 0, dK = 0;
-                auto acc = [&](float w, const SelectiveDelta& sd) {
-                    if (w > 0.0f) { dC += sd.c * w; dM += sd.m * w; dY += sd.y * w; dK += sd.k * w; }
-                };
-                acc(sr - std::max(sg, sb), p.selective.reds);
-                acc(std::min(sr, sg) - sb, p.selective.yellows);
-                acc(sg - std::max(sr, sb), p.selective.greens);
-                acc(std::min(sg, sb) - sr, p.selective.cyans);
-                acc(sb - std::max(sr, sg), p.selective.blues);
-                acc(std::min(sr, sb) - sg, p.selective.magentas);
-                acc(mnS, p.selective.whites);
-                acc(1.0f - mxS, p.selective.blacks);
-                acc(1.0f - (std::fabs(mxS - 0.5f) + std::fabs(mnS - 0.5f)), p.selective.neutrals);
-                r -= (dC + dK) * 2.55f;
-                g -= (dM + dK) * 2.55f;
-                b -= (dY + dK) * 2.55f;
-            }
-
-            // 8. Gradient Map
-            if (ctx.hasGm) {
-                float lGm = clampf((0.2126f * r + 0.7152f * g + 0.0722f * b) / 255.0f, 0.0f, 1.0f);
-                if (p.gradientMap.reverse) lGm = 1.0f - lGm;
-                float mr, mg, mb;
-                if (lGm < 0.5f) {
-                    float t = lGm * 2.0f;
-                    mr = p.gradientMap.c0[0] + (p.gradientMap.c1[0] - p.gradientMap.c0[0]) * t;
-                    mg = p.gradientMap.c0[1] + (p.gradientMap.c1[1] - p.gradientMap.c0[1]) * t;
-                    mb = p.gradientMap.c0[2] + (p.gradientMap.c1[2] - p.gradientMap.c0[2]) * t;
-                } else {
-                    float t = (lGm - 0.5f) * 2.0f;
-                    mr = p.gradientMap.c1[0] + (p.gradientMap.c2[0] - p.gradientMap.c1[0]) * t;
-                    mg = p.gradientMap.c1[1] + (p.gradientMap.c2[1] - p.gradientMap.c1[1]) * t;
-                    mb = p.gradientMap.c1[2] + (p.gradientMap.c2[2] - p.gradientMap.c1[2]) * t;
-                }
-                r = r * (1.0f - ctx.gmMix) + mr * ctx.gmMix;
-                g = g * (1.0f - ctx.gmMix) + mg * ctx.gmMix;
-                b = b * (1.0f - ctx.gmMix) + mb * ctx.gmMix;
-            }
-
-            // 9. Halation & CMYK Soft-Proof
-            if (ctx.halAmt > 0.0f) {
-                float lh = (0.2126f * r + 0.7152f * g + 0.0722f * b) / 255.0f;
-                if (lh > 0.68f) {
-                    float hs = ((lh - 0.68f) / 0.32f) * ctx.halAmt;
-                    r += hs * 48.0f; g += hs * 14.0f; b -= hs * 18.0f;
-                }
-            }
-            if (p.softProofCmyk) {
-                float lSp = 0.2126f * r + 0.7152f * g + 0.0722f * b;
-                r = 12.0f + (lSp + (r - lSp) * 0.86f) * 0.93f;
-                g = 12.0f + (lSp + (g - lSp) * 0.82f) * 0.93f;
-                b = 14.0f + (lSp + (b - lSp) * 0.78f) * 0.91f;
-            }
-
-            // 10. Optical Vignette & Analog Film Grain
-            if (ctx.hasVig) {
-                float dx = static_cast<float>(px) - ctx.cx;
-                float dy = static_cast<float>(py) - ctx.cy;
-                float dist = (dx * dx + dy * dy) * ctx.invMaxDist2;
-                float vf = 1.0f + ctx.vigAmt * 0.65f * dist * dist;
-                r *= vf; g *= vf; b *= vf;
-            }
-            if (ctx.grainAmt > 0.0f) {
-                uint32_t gx = static_cast<uint32_t>(px / ctx.grainSize);
-                uint32_t gy = static_cast<uint32_t>(py / ctx.grainSize);
-                uint32_t seed = (gx * 374761393u + gy * 668265263u) ^ 0x5bf03635u;
-                seed = (seed ^ (seed >> 13)) * 1274126177u;
-                float n1 = static_cast<float>(seed ^ (seed >> 16)) / 2147483648.0f - 1.0f;
-                float lg = (0.2126f * r + 0.7152f * g + 0.0722f * b) / 255.0f;
-                float gMask = 0.35f + 0.65f * (1.0f - (2.0f * lg - 1.0f) * (2.0f * lg - 1.0f));
-                float amp = ctx.grainAmt * gMask;
-                if (p.grain.mono) {
-                    float gnVal = n1 * amp;
-                    r += gnVal; g += gnVal; b += gnVal;
-                } else {
-                    uint32_t s2 = (seed ^ 0x27d4eb2du) * 1597334677u;
-                    float n2 = static_cast<float>(s2 ^ (s2 >> 15)) / 2147483648.0f - 1.0f;
-                    uint32_t s3 = (s2 ^ 0x165667b1u) * 2246822519u;
-                    float n3 = static_cast<float>(s3 ^ (s3 >> 16)) / 2147483648.0f - 1.0f;
-                    r += n1 * amp; g += n2 * amp; b += n3 * amp;
-                }
-            }
-
-            dst[off]     = clampByte(r);
-            dst[off + 1] = clampByte(g);
-            dst[off + 2] = clampByte(b);
+// Photoshop luminosity blend: SetLum followed by ClipColor
+void loadLuminosity(const uint8_t* src, const Row& row, const Context& c, bool isCMYK) {
+    for (int x = 0; x < row.width; ++x, src += 4) {
+        float r = src[0], g = src[1], b = src[2];
+        const float y0 = luma(r, g, b);
+        const float y1 = isCMYK ? 255.0f - c.master[clampByte(255.0f - y0)]
+                                : static_cast<float>(c.master[clampByte(y0)]);
+        const float d = y1 - y0;
+        r += d; g += d; b += d;
+        const float mn = std::min(r, std::min(g, b));
+        const float mx = std::max(r, std::max(g, b));
+        if (mn < 0.0f && y1 > mn) {
+            const float s = y1 / (y1 - mn);
+            r = y1 + (r - y1) * s; g = y1 + (g - y1) * s; b = y1 + (b - y1) * s;
         }
+        if (mx > 255.0f && mx > y1) {
+            const float s = (255.0f - y1) / (mx - y1);
+            r = y1 + (r - y1) * s; g = y1 + (g - y1) * s; b = y1 + (b - y1) * s;
+        }
+        row.r[x] = r; row.g[x] = g; row.b[x] = b;
+    }
+}
+
+void applyTempTint(const Row& row, const Context& c) {
+    const float dr = c.temp * 36.0f + c.tint * 14.0f;
+    const float dg = -c.tint * 28.0f;
+    const float db = -c.temp * 36.0f + c.tint * 14.0f;
+    for (int x = 0; x < row.width; ++x) {
+        const float t = 2.0f * luma(row.r[x], row.g[x], row.b[x]) / 255.0f - 1.0f;
+        const float w = 1.0f - t * t;
+        row.r[x] += dr * w;
+        row.g[x] += dg * w;
+        row.b[x] += db * w;
+    }
+}
+
+void applyVibranceSaturation(const Row& row, const Context& c) {
+    for (int x = 0; x < row.width; ++x) {
+        const float r = row.r[x], g = row.g[x], b = row.b[x];
+        const float y = luma(r, g, b);
+        const float mx = std::max(r, std::max(g, b));
+        const float mn = std::min(r, std::min(g, b));
+        const float sat = mx > 0.0f ? (mx - mn) / mx : 0.0f;
+        const float skin = ((r > g) & (g > b)) ? 0.65f : 1.0f;
+        const float f = 1.0f + c.saturation + c.vibrance * (1.0f - sat) * skin;
+        row.r[x] = y + (r - y) * f;
+        row.g[x] = y + (g - y) * f;
+        row.b[x] = y + (b - y) * f;
+    }
+}
+
+void applyHue(const Row& row, const Context& c) {
+    const auto& m = c.hue;
+    for (int x = 0; x < row.width; ++x) {
+        const float r = row.r[x], g = row.g[x], b = row.b[x];
+        row.r[x] = m[0] * r + m[1] * g + m[2] * b;
+        row.g[x] = m[3] * r + m[4] * g + m[5] * b;
+        row.b[x] = m[6] * r + m[7] * g + m[8] * b;
+    }
+}
+
+void applyBlackWhite(const Row& row, const Context& c) {
+    for (int x = 0; x < row.width; ++x) {
+        const float gray = row.r[x] * c.bwR + row.g[x] * c.bwG + row.b[x] * c.bwB;
+        row.r[x] = row.g[x] = row.b[x] = gray;
+    }
+}
+
+void applySplitTone(const Row& row, const Context& c) {
+    const float invLow = 1.0f / c.splitPivot;
+    const float invHigh = 1.0f / (1.0f - c.splitPivot);
+    for (int x = 0; x < row.width; ++x) {
+        const float y = clampf(luma(row.r[x], row.g[x], row.b[x]) / 255.0f, 0.0f, 1.0f);
+        const float low = std::max(0.0f, 1.0f - y * invLow);
+        const float high = std::max(0.0f, (y - c.splitPivot) * invHigh);
+        const float s = low * low * c.shadowAmount;
+        const float h = high * high * c.highlightAmount;
+        const float keep = 1.0f - s - h; // at most one of the two is above zero
+        row.r[x] = row.r[x] * keep + 255.0f * (c.shadowRgb[0] * s + c.highlightRgb[0] * h);
+        row.g[x] = row.g[x] * keep + 255.0f * (c.shadowRgb[1] * s + c.highlightRgb[1] * h);
+        row.b[x] = row.b[x] * keep + 255.0f * (c.shadowRgb[2] * s + c.highlightRgb[2] * h);
+    }
+}
+
+void applyWheels(const Row& row, const Context& c) {
+    for (int x = 0; x < row.width; ++x) {
+        const float y = clampf(luma(row.r[x], row.g[x], row.b[x]) / 255.0f, 0.0f, 1.0f);
+        const float lift = (1.0f - y) * (1.0f - y) * 85.0f;
+        const float gamma = 4.0f * y * (1.0f - y) * 75.0f;
+        const float gain = y * y * 85.0f;
+        row.r[x] += c.lift[0] * lift + c.gamma[0] * gamma + c.gain[0] * gain;
+        row.g[x] += c.lift[1] * lift + c.gamma[1] * gamma + c.gain[1] * gain;
+        row.b[x] += c.lift[2] * lift + c.gamma[2] * gamma + c.gain[2] * gain;
+    }
+}
+
+void applyHalation(const Row& row, const Context& c) {
+    for (int x = 0; x < row.width; ++x) {
+        const float y = luma(row.r[x], row.g[x], row.b[x]) / 255.0f;
+        const float glow = std::max(0.0f, (y - 0.68f) / 0.32f) * c.halation;
+        row.r[x] += glow * 48.0f;
+        row.g[x] += glow * 14.0f;
+        row.b[x] -= glow * 18.0f;
+    }
+}
+
+void applySelectiveColor(const Row& row, const SelectiveColorParams& p) {
+    // C, M and Y each take the K delta too: that is what black ink does to R, G and B
+    const SelectiveDelta* ranges[9] = {&p.reds, &p.yellows, &p.greens, &p.cyans, &p.blues,
+                                       &p.magentas, &p.whites, &p.blacks, &p.neutrals};
+    float dr[9], dg[9], db[9];
+    for (int i = 0; i < 9; ++i) {
+        dr[i] = (ranges[i]->c + ranges[i]->k) * 2.55f;
+        dg[i] = (ranges[i]->m + ranges[i]->k) * 2.55f;
+        db[i] = (ranges[i]->y + ranges[i]->k) * 2.55f;
+    }
+    for (int x = 0; x < row.width; ++x) {
+        const float r = row.r[x] / 255.0f, g = row.g[x] / 255.0f, b = row.b[x] / 255.0f;
+        const float mx = std::max(r, std::max(g, b));
+        const float mn = std::min(r, std::min(g, b));
+        const float w[9] = {
+            std::max(0.0f, r - std::max(g, b)),
+            std::max(0.0f, std::min(r, g) - b),
+            std::max(0.0f, g - std::max(r, b)),
+            std::max(0.0f, std::min(g, b) - r),
+            std::max(0.0f, b - std::max(r, g)),
+            std::max(0.0f, std::min(r, b) - g),
+            std::max(0.0f, mn),
+            std::max(0.0f, 1.0f - mx),
+            std::max(0.0f, 1.0f - (std::fabs(mx - 0.5f) + std::fabs(mn - 0.5f)))};
+        float sr = 0.0f, sg = 0.0f, sb = 0.0f;
+        for (int i = 0; i < 9; ++i) {
+            sr += dr[i] * w[i];
+            sg += dg[i] * w[i];
+            sb += db[i] * w[i];
+        }
+        row.r[x] -= sr;
+        row.g[x] -= sg;
+        row.b[x] -= sb;
+    }
+}
+
+void applyGradientMap(const Row& row, const Context& c, const GradientMapParams& p) {
+    const float keep = 1.0f - c.gradientMix;
+    for (int x = 0; x < row.width; ++x) {
+        float y = clampf(luma(row.r[x], row.g[x], row.b[x]) / 255.0f, 0.0f, 1.0f);
+        y = p.reverse ? 1.0f - y : y;
+        const float low = std::min(1.0f, y * 2.0f);          // c0 -> c1 over the darker half
+        const float high = std::max(0.0f, y * 2.0f - 1.0f);  // c1 -> c2 over the lighter half
+        const auto mapped = [&](int i) {
+            return p.c0[i] + (p.c1[i] - p.c0[i]) * low + (p.c2[i] - p.c1[i]) * high;
+        };
+        row.r[x] = row.r[x] * keep + mapped(0) * c.gradientMix;
+        row.g[x] = row.g[x] * keep + mapped(1) * c.gradientMix;
+        row.b[x] = row.b[x] * keep + mapped(2) * c.gradientMix;
+    }
+}
+
+void applySoftProof(const Row& row) {
+    for (int x = 0; x < row.width; ++x) {
+        const float y = luma(row.r[x], row.g[x], row.b[x]);
+        row.r[x] = 12.0f + (y + (row.r[x] - y) * 0.86f) * 0.93f;
+        row.g[x] = 12.0f + (y + (row.g[x] - y) * 0.82f) * 0.93f;
+        row.b[x] = 14.0f + (y + (row.b[x] - y) * 0.78f) * 0.91f;
+    }
+}
+
+void applyVignette(const Row& row, int y, const Context& c) {
+    const float dy = static_cast<float>(y) - c.centerY;
+    for (int x = 0; x < row.width; ++x) {
+        const float dx = static_cast<float>(x) - c.centerX;
+        const float dist = (dx * dx + dy * dy) * c.invMaxDist2; // 0 center -> 1 corners
+        const float f = 1.0f + c.vignette * 0.65f * dist * dist;
+        row.r[x] *= f;
+        row.g[x] *= f;
+        row.b[x] *= f;
+    }
+}
+
+inline float unitNoise(uint32_t v) { // -1..1
+    return static_cast<float>(static_cast<int32_t>(v ^ 0x80000000u)) / 2147483648.0f;
+}
+
+void applyGrain(const Row& row, int y, const Context& c, bool mono) {
+    const uint32_t cellY = static_cast<uint32_t>(y / c.grainCell) * 668265263u;
+    for (int x = 0; x < row.width; ++x) {
+        uint32_t seed = (static_cast<uint32_t>(x / c.grainCell) * 374761393u + cellY) ^ 0x5bf03635u;
+        seed = (seed ^ (seed >> 13)) * 1274126177u;
+        // Film grain peaks in the midtones and stays gentle in pure black and white
+        const float t = 2.0f * luma(row.r[x], row.g[x], row.b[x]) / 255.0f - 1.0f;
+        const float amp = c.grain * (0.35f + 0.65f * (1.0f - t * t));
+        const float n1 = unitNoise(seed ^ (seed >> 16)) * amp;
+        const uint32_t s2 = (seed ^ 0x27d4eb2du) * 1597334677u;
+        const uint32_t s3 = (s2 ^ 0x165667b1u) * 2246822519u;
+        row.r[x] += n1;
+        row.g[x] += mono ? n1 : unitNoise(s2 ^ (s2 >> 15)) * amp;
+        row.b[x] += mono ? n1 : unitNoise(s3 ^ (s3 >> 16)) * amp;
+    }
+}
+
+void store(const uint8_t* src, uint8_t* dst, const Row& row) {
+    for (int x = 0; x < row.width; ++x, src += 4, dst += 4) {
+        const uint8_t alpha = src[3];
+        const bool visible = alpha != 0;
+        const uint8_t r = visible ? clampByte(row.r[x]) : src[0];
+        const uint8_t g = visible ? clampByte(row.g[x]) : src[1];
+        const uint8_t b = visible ? clampByte(row.b[x]) : src[2];
+        dst[0] = r; dst[1] = g; dst[2] = b; dst[3] = alpha;
+    }
+}
+
+void gradeRows(const uint8_t* src, uint8_t* dst, int width, int yBegin, int yEnd,
+               const GradeParams& p, const Context& c) {
+    std::vector<float> planes(static_cast<size_t>(width) * 3);
+    const Row row{planes.data(), planes.data() + width, planes.data() + 2 * static_cast<size_t>(width), width};
+
+    for (int y = yBegin; y < yEnd; ++y) {
+        const size_t offset = static_cast<size_t>(y) * static_cast<size_t>(width) * 4;
+        const uint8_t* in = src + offset;
+
+        if (p.luminosityOnly) loadLuminosity(in, row, c, p.isCMYK);
+        else if (p.isCMYK) loadCurvesCMYK(in, row, c, p);
+        else loadCurvesRGB(in, row, c);
+
+        if (c.hasTempTint) applyTempTint(row, c);
+        if (c.hasVibSat) applyVibranceSaturation(row, c);
+        if (c.hasHue) applyHue(row, c);
+        if (p.blackWhite.enabled) applyBlackWhite(row, c);
+        if (c.hasSplit) applySplitTone(row, c);
+        if (c.hasWheels) applyWheels(row, c);
+        if (c.halation > 0.0f) applyHalation(row, c);
+        if (p.selective.active) applySelectiveColor(row, p.selective);
+        if (c.hasGradientMap) applyGradientMap(row, c, p.gradientMap);
+        if (p.softProofCmyk) applySoftProof(row);
+        if (c.hasVignette) applyVignette(row, y, c);
+        if (c.grain > 0.0f) applyGrain(row, y, c, p.grain.mono);
+
+        store(in, dst + offset, row);
     }
 }
 } // namespace
 
 void gradeRGBA(const uint8_t* src, uint8_t* dst, int width, int height, const GradeParams& params) {
     if (!src || !dst || width <= 0 || height <= 0) return;
-    PreparedContext ctx = prepareContext(width, height, params);
-
-    const size_t totalPx = static_cast<size_t>(width) * static_cast<size_t>(height);
-    unsigned int hw = std::thread::hardware_concurrency();
-    int numThreads = (totalPx >= 65536 && hw > 1) ? static_cast<int>(std::min(hw, 8u)) : 1;
-
-    if (numThreads <= 1 || height < numThreads * 4) {
-        gradeRows(src, dst, width, 0, height, params, ctx);
-        return;
-    }
-
-    std::vector<std::thread> workers;
-    workers.reserve(static_cast<size_t>(numThreads - 1));
-    int rowsPerThread = height / numThreads;
-
-    for (int t = 0; t < numThreads - 1; ++t) {
-        int y0 = t * rowsPerThread;
-        int y1 = (t + 1) * rowsPerThread;
-        workers.emplace_back(gradeRows, src, dst, width, y0, y1, std::cref(params), std::cref(ctx));
-    }
-    gradeRows(src, dst, width, (numThreads - 1) * rowsPerThread, height, params, ctx);
-    for (auto& w : workers) w.join();
+    const Context context = makeContext(width, height, params);
+    const long long pixels = static_cast<long long>(width) * height;
+    const int parts = static_cast<int>(std::min<long long>(workerCount(), pixels / MIN_PIXELS_PER_THREAD + 1));
+    parallelRanges(height, parts, [&](int, int begin, int end) {
+        gradeRows(src, dst, width, begin, end, params, context);
+    });
 }
 
 Histogram64 extractHistogramRGBA(const uint8_t* src, int width, int height) {

@@ -1,167 +1,134 @@
-#include "tinta/acv_codec.hpp"
-#include "tinta/color_spaces.hpp"
-#include "tinta/curves.hpp"
+#include "tinta/grade_header.hpp"
 #include "tinta/pixel_pipeline.hpp"
-#include "tinta/preflight.hpp"
+#include "tinta/png_writer.hpp"
 
+#include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
-#include <cstring>
-#include <iostream>
-#include <sstream>
+#include <new>
 #include <string>
+#include <string_view>
 #include <vector>
+
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 namespace {
 
-// Minimal key=value parser for fast CLI invocation from CEP Node bridge
-std::vector<float> parseCSVFloats(const std::string& s) {
-    std::vector<float> out;
-    std::stringstream ss(s);
-    std::string tok;
-    while (std::getline(ss, tok, ',')) {
-        if (!tok.empty()) out.push_back(std::strtof(tok.c_str(), nullptr));
-    }
-    return out;
+enum ExitCode { OK = 0, USAGE = 1, BAD_SIZE = 2, BAD_HEADER = 3, SHORT_INPUT = 4, WRITE_FAILED = 5, NO_MEMORY = 6 };
+
+constexpr size_t MAX_HEADER = 1 << 20;
+
+int usage() {
+    std::fputs("Usage: tinta-core <command>\n"
+               "  version                                    print the version and protocol\n"
+               "  bench                                      time a grade and a PNG on a test photo\n"
+               "  grade-rgba <width> <height>                stdin: header line + RGBA, stdout: RGBA\n"
+               "  grade-png <width> <height> <fast|small> <pixels per meter>\n"
+               "                                             stdin: header line + RGBA, stdout: PNG\n",
+               stderr);
+    return USAGE;
 }
 
-void fillLUT(const std::string& csv, std::array<float, tinta::LUT_SIZE>& dst) {
-    auto vals = parseCSVFloats(csv);
-    for (int i = 0; i < tinta::LUT_SIZE; ++i) {
-        if (i < static_cast<int>(vals.size())) dst[i] = vals[i];
-        else dst[i] = static_cast<float>(i) / static_cast<float>(tinta::LUT_SIZE - 1);
-    }
+int parseSize(const char* s) {
+    char* end = nullptr;
+    const long v = std::strtol(s, &end, 10);
+    return *s && !*end && v > 0 && v <= 1000000 ? static_cast<int>(v) : 0;
 }
 
-void parseSelDelta(const std::string& csv, tinta::SelectiveDelta& d) {
-    auto v = parseCSVFloats(csv);
-    if (v.size() >= 4) { d.c = v[0]; d.m = v[1]; d.y = v[2]; d.k = v[3]; }
+bool readHeader(std::string& header) {
+    int c;
+    while ((c = std::getchar()) != EOF && c != '\n') {
+        if (header.size() >= MAX_HEADER) return false;
+        header.push_back(static_cast<char>(c));
+    }
+    return c == '\n';
 }
 
-tinta::GradeParams parseParamsHeader(const std::string& header) {
-    tinta::GradeParams p{};
-    for (int i = 0; i < tinta::LUT_SIZE; ++i) {
-        float lin = static_cast<float>(i) / static_cast<float>(tinta::LUT_SIZE - 1);
-        p.lutMaster[i] = p.lut0[i] = p.lut1[i] = p.lut2[i] = p.lut3[i] = lin;
-    }
+bool writeAll(const std::vector<uint8_t>& data) {
+    return std::fwrite(data.data(), 1, data.size(), stdout) == data.size() && std::fflush(stdout) == 0;
+}
 
-    std::stringstream ss(header);
-    std::string line;
-    while (std::getline(ss, line, ';')) {
-        auto eq = line.find('=');
-        if (eq == std::string::npos) continue;
-        std::string k = line.substr(0, eq);
-        std::string v = line.substr(eq + 1);
-        if (k == "mode") p.isCMYK = (v == "CMYK");
-        else if (k == "lum") p.luminosityOnly = (v == "1");
-        else if (k == "bw") p.bwEnabled = (v == "1");
-        else if (k == "soft") p.softProofCmyk = (v == "1");
-        else if (k == "autoTil") p.autoClampTil = (v == "1");
-        else if (k == "til") p.til = std::strtof(v.c_str(), nullptr);
-        else if (k == "hue") p.hueShift = std::strtof(v.c_str(), nullptr);
-        else if (k == "temp") p.temp = std::strtof(v.c_str(), nullptr);
-        else if (k == "tint") p.tint = std::strtof(v.c_str(), nullptr);
-        else if (k == "vib") p.vibrance = std::strtof(v.c_str(), nullptr);
-        else if (k == "sat") p.saturation = std::strtof(v.c_str(), nullptr);
-        else if (k == "lutM") fillLUT(v, p.lutMaster);
-        else if (k == "lut0") fillLUT(v, p.lut0);
-        else if (k == "lut1") fillLUT(v, p.lut1);
-        else if (k == "lut2") fillLUT(v, p.lut2);
-        else if (k == "lut3") fillLUT(v, p.lut3);
-        else if (k == "wh") {
-            auto f = parseCSVFloats(v);
-            if (f.size() >= 6) {
-                p.wheels.liftX = f[0]; p.wheels.liftY = f[1];
-                p.wheels.gammaX = f[2]; p.wheels.gammaY = f[3];
-                p.wheels.gainX = f[4]; p.wheels.gainY = f[5];
-            }
-        } else if (k == "gr") {
-            auto f = parseCSVFloats(v);
-            if (f.size() >= 5) {
-                p.grain.amount = f[0]; p.grain.size = static_cast<int>(f[1]);
-                p.grain.mono = f[2] > 0.5f; p.grain.vignette = f[3]; p.grain.halation = f[4];
-            }
-        } else if (k == "gm") {
-            auto f = parseCSVFloats(v);
-            if (f.size() >= 12) {
-                p.gradientMap.enabled = f[0] > 0.5f;
-                p.gradientMap.reverse = f[1] > 0.5f;
-                p.gradientMap.mix = f[2];
-                p.gradientMap.c0 = {f[3], f[4], f[5]};
-                p.gradientMap.c1 = {f[6], f[7], f[8]};
-                p.gradientMap.c2 = {f[9], f[10], f[11]};
-            }
-        } else if (k == "selOn") p.selective.active = (v == "1");
-        else if (k == "sel_reds") parseSelDelta(v, p.selective.reds);
-        else if (k == "sel_yellows") parseSelDelta(v, p.selective.yellows);
-        else if (k == "sel_greens") parseSelDelta(v, p.selective.greens);
-        else if (k == "sel_cyans") parseSelDelta(v, p.selective.cyans);
-        else if (k == "sel_blues") parseSelDelta(v, p.selective.blues);
-        else if (k == "sel_magentas") parseSelDelta(v, p.selective.magentas);
-        else if (k == "sel_whites") parseSelDelta(v, p.selective.whites);
-        else if (k == "sel_neutrals") parseSelDelta(v, p.selective.neutrals);
-        else if (k == "sel_blacks") parseSelDelta(v, p.selective.blacks);
+int grade(int argc, char** argv, bool asPng) {
+    if (argc < (asPng ? 6 : 4)) return usage();
+    const int width = parseSize(argv[2]), height = parseSize(argv[3]);
+    if (!width || !height) return BAD_SIZE;
+#ifdef _WIN32
+    // Text mode would translate line endings inside the pixels
+    _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+#endif
+    std::string header;
+    if (!readHeader(header)) return BAD_HEADER;
+    const tinta::GradeParams params = tinta::parseGradeHeader(header);
+
+    std::vector<uint8_t> pixels(static_cast<size_t>(width) * static_cast<size_t>(height) * 4);
+    if (std::fread(pixels.data(), 1, pixels.size(), stdin) != pixels.size()) return SHORT_INPUT;
+    tinta::gradeRGBA(pixels.data(), pixels.data(), width, height, params);
+    if (!asPng) return writeAll(pixels) ? OK : WRITE_FAILED;
+
+    tinta::PngOptions options;
+    options.effort = std::string_view(argv[4]) == "fast" ? tinta::Effort::Fast : tinta::Effort::Small;
+    options.pixelsPerMeter = static_cast<uint32_t>(std::max(0L, std::strtol(argv[5], nullptr, 10)));
+    const auto png = tinta::encodePNG(pixels.data(), width, height, options);
+    if (png.empty()) return BAD_SIZE;
+    return writeAll(png) ? OK : WRITE_FAILED;
+}
+
+int bench() {
+    const int width = 1200, height = 900;
+    std::vector<uint8_t> photo(static_cast<size_t>(width) * height * 4);
+    for (size_t i = 0; i < photo.size(); i += 4) {
+        photo[i] = static_cast<uint8_t>(i);
+        photo[i + 1] = static_cast<uint8_t>(i >> 2);
+        photo[i + 2] = static_cast<uint8_t>(i >> 4);
+        photo[i + 3] = 255;
     }
-    return p;
+    tinta::GradeParams p;
+    p.lutMaster = tinta::buildLUT({{0, 0}, {0.25f, 0.18f}, {0.75f, 0.82f}, {1, 1}}, false, false);
+    p.lut0 = p.lut1 = p.lut2 = p.lutMaster;
+    p.temp = 15.0f;
+    p.vibrance = 20.0f;
+    p.grain.amount = 25.0f;
+    p.grain.halation = 15.0f;
+
+    std::vector<uint8_t> graded(photo.size());
+    const auto median = [](auto&& run) {
+        std::vector<double> ms;
+        for (int i = 0; i < 9; ++i) {
+            const auto start = std::chrono::steady_clock::now();
+            run();
+            ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        }
+        std::sort(ms.begin(), ms.end());
+        return ms[4];
+    };
+    const double gradeMs = median([&] { tinta::gradeRGBA(photo.data(), graded.data(), width, height, p); });
+    const double fastMs = median([&] { tinta::encodePNG(graded.data(), width, height, {tinta::Effort::Fast, 0}); });
+    const double smallMs = median([&] { tinta::encodePNG(graded.data(), width, height, {tinta::Effort::Small, 0}); });
+    std::printf("%dx%d: grade %.1f ms, preview PNG %.1f ms, full-quality PNG %.1f ms\n",
+                width, height, gradeMs, fastMs, smallMs);
+    return OK;
 }
 
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc < 2) {
-        std::cerr << "Usage: tinta-core <version|bench|grade-rgba>\n";
-        return 1;
-    }
-    std::string cmd = argv[1];
-
-    if (cmd == "version") {
-        std::cout << "tinta-core 1.0.0 (C++20)\n";
-        return 0;
-    }
-
-    if (cmd == "bench") {
-        const int w = 1200, h = 900;
-        std::vector<uint8_t> src(static_cast<size_t>(w) * h * 4, 128);
-        std::vector<uint8_t> dst(src.size());
-        for (size_t i = 0; i < src.size(); i += 4) {
-            src[i] = static_cast<uint8_t>(i & 255);
-            src[i + 1] = static_cast<uint8_t>((i >> 2) & 255);
-            src[i + 2] = static_cast<uint8_t>((i >> 4) & 255);
-            src[i + 3] = 255;
+    const std::string_view command = argc > 1 ? argv[1] : "";
+    try {
+        if (command == "version") {
+            std::printf("tinta-core 1.0.0 protocol %d\n", tinta::PROTOCOL_VERSION);
+            return OK;
         }
-        tinta::GradeParams p{};
-        p.lutMaster = tinta::buildLUT({{0, 0}, {0.25f, 0.18f}, {0.75f, 0.82f}, {1, 1}}, false, false);
-        p.lut0 = p.lut1 = p.lut2 = p.lutMaster;
-        p.temp = 15.0f; p.vibrance = 20.0f; p.grain.amount = 25.0f; p.grain.halation = 15.0f;
-
-        auto t0 = std::chrono::steady_clock::now();
-        tinta::gradeRGBA(src.data(), dst.data(), w, h, p);
-        auto t1 = std::chrono::steady_clock::now();
-        double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
-        std::cout << "Graded " << w << "x" << h << " (" << (w * h) << " px) in " << ms << " ms\n";
-        return 0;
+        if (command == "bench") return bench();
+        if (command == "grade-rgba") return grade(argc, argv, false);
+        if (command == "grade-png") return grade(argc, argv, true);
+    } catch (const std::bad_alloc&) {
+        std::fputs("tinta-core: not enough memory for this image\n", stderr);
+        return NO_MEMORY;
     }
-
-    if (cmd == "grade-rgba" && argc >= 4) {
-        int w = std::atoi(argv[2]);
-        int h = std::atoi(argv[3]);
-        if (w <= 0 || h <= 0) return 2;
-
-        // First line of stdin is compact key=val;... params, followed by raw RGBA bytes
-        std::string header;
-        if (!std::getline(std::cin, header)) return 3;
-        tinta::GradeParams params = parseParamsHeader(header);
-
-        const size_t byteLen = static_cast<size_t>(w) * static_cast<size_t>(h) * 4;
-        std::vector<uint8_t> src(byteLen);
-        std::vector<uint8_t> dst(byteLen);
-        std::cin.read(reinterpret_cast<char*>(src.data()), static_cast<std::streamsize>(byteLen));
-        if (static_cast<size_t>(std::cin.gcount()) != byteLen) return 4;
-
-        tinta::gradeRGBA(src.data(), dst.data(), w, h, params);
-        std::cout.write(reinterpret_cast<const char*>(dst.data()), static_cast<std::streamsize>(byteLen));
-        return 0;
-    }
-
-    return 1;
+    return usage();
 }

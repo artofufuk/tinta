@@ -14,6 +14,20 @@ struct WheelParams {
     float gainX = 0.0f, gainY = 0.0f;
 };
 
+struct BlackWhiteParams {
+    bool enabled = false;
+    float r = 0.30f, g = 0.59f, b = 0.11f; // channel mixer weights, normalized before use
+};
+
+struct SplitToneParams {
+    bool enabled = false;
+    float shadowHue = 210.0f;   // degrees
+    float shadowSat = 0.0f;     // 0..100
+    float highlightHue = 40.0f; // degrees
+    float highlightSat = 0.0f;  // 0..100
+    float balance = 0.0f;       // -100..100
+};
+
 struct SelectiveDelta {
     float c = 0.0f, m = 0.0f, y = 0.0f, k = 0.0f;
 };
@@ -34,7 +48,7 @@ struct GradientMapParams {
 
 struct GrainParams {
     float amount = 0.0f;   // 0..100
-    int size = 1;          // 1..3
+    int size = 1;          // 1..3 pixels of the full-resolution photo
     bool mono = true;
     float vignette = 0.0f; // -100..100
     float halation = 0.0f; // 0..100
@@ -42,10 +56,7 @@ struct GrainParams {
 
 struct GradeParams {
     bool isCMYK = false;
-    bool linear = false;
-    bool step5 = false;
     bool luminosityOnly = false;
-    bool bwEnabled = false;
     bool softProofCmyk = false;
     bool autoClampTil = false;
     float til = 400.0f;
@@ -55,6 +66,7 @@ struct GradeParams {
     float tint = 0.0f;
     float vibrance = 0.0f;
     float saturation = 0.0f;
+    float pixelScale = 1.0f; // graded pixels per full-resolution pixel (below 1 for a preview)
 
     std::array<float, LUT_SIZE> lutMaster{};
     std::array<float, LUT_SIZE> lut0{}; // R or C
@@ -62,7 +74,8 @@ struct GradeParams {
     std::array<float, LUT_SIZE> lut2{}; // B or Y
     std::array<float, LUT_SIZE> lut3{}; // K (CMYK)
 
-    LevelsParams levels{};
+    BlackWhiteParams blackWhite{};
+    SplitToneParams splitTone{};
     WheelParams wheels{};
     SelectiveColorParams selective{};
     GradientMapParams gradientMap{};
@@ -75,8 +88,12 @@ struct Histogram64 {
     std::array<uint32_t, HIST_BINS> c{}, m{}, y{}, k{};
 };
 
-// Multi-threaded RGBA pixel grading & 64-bin histogram extraction
+// Multi-threaded RGBA pixel grading. `dst` may be the same buffer as `src`.
+// The stages, their order and their constants are those of gradeImageData in
+// client/js/raster-engine.js; tests/native-core.test.mjs holds the two together.
 void gradeRGBA(const uint8_t* src, uint8_t* dst, int width, int height, const GradeParams& params);
+
+// 64-bin histogram extraction
 Histogram64 extractHistogramRGBA(const uint8_t* src, int width, int height);
 
 } // namespace tinta

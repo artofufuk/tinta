@@ -16,8 +16,6 @@ struct PrintProfile {
 struct PreflightSummary {
     float peakInk = 0.0f;
     int overTilCount = 0;
-    int richBlackSmallTextCount = 0;
-    int hairlineCount = 0;
 };
 
 // Standard offset / newsprint press profiles

@@ -41,6 +41,7 @@ std::vector<RGB> extractDominantPalette(const uint8_t* src, int width, int heigh
     if (!src || width <= 0 || height <= 0 || maxColors <= 0) return out;
 
     struct Bucket {
+        uint32_t key = 0;
         uint64_t count = 0;
         double sumR = 0, sumG = 0, sumB = 0;
     };
@@ -56,6 +57,7 @@ std::vector<RGB> extractDominantPalette(const uint8_t* src, int width, int heigh
         // 4-bit per channel spatial quantization (12-bit key)
         uint32_t key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
         auto& bk = buckets[key];
+        bk.key = key;
         bk.count++;
         bk.sumR += r; bk.sumG += g; bk.sumB += b;
     }
@@ -63,7 +65,9 @@ std::vector<RGB> extractDominantPalette(const uint8_t* src, int width, int heigh
     std::vector<Bucket> sorted;
     sorted.reserve(buckets.size());
     for (const auto& kv : buckets) sorted.push_back(kv.second);
-    std::sort(sorted.begin(), sorted.end(), [](const Bucket& a, const Bucket& b) { return a.count > b.count; });
+    std::sort(sorted.begin(), sorted.end(), [](const Bucket& a, const Bucket& b) {
+        return a.count != b.count ? a.count > b.count : a.key < b.key; // map order differs between platforms
+    });
 
     for (const auto& bk : sorted) {
         if (static_cast<int>(out.size()) >= maxColors) break;
