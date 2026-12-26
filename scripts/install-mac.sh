@@ -9,6 +9,12 @@ TARGET_LINK="$CEP_DIR/$EXT_ID"
 
 echo "Installing Tinta for Adobe Illustrator (macOS)..."
 
+# Build C++20 native core engine if compiler is available
+if command -v clang++ >/dev/null 2>&1 || command -v c++ >/dev/null 2>&1; then
+  echo "Building C++20 native core (bin/tinta-core)..."
+  (cd "$PROJECT_DIR/core" && make) || echo "Warning: C++20 build skipped; using JS fallback."
+fi
+
 # Enable unsigned CEP extensions (PlayerDebugMode) for CSXS 9 through 15
 for ver in 9 10 11 12 13 14 15; do
   defaults write "com.adobe.CSXS.$ver" PlayerDebugMode 1
@@ -21,7 +27,7 @@ if [ -L "$TARGET_LINK" ] || [ -e "$TARGET_LINK" ]; then
 fi
 
 mkdir -p "$TARGET_LINK"
-rsync -a --delete --exclude='.git' --exclude='tests' --exclude='scripts' "$PROJECT_DIR/" "$TARGET_LINK/"
+rsync -a --delete --exclude='.git' --exclude='tests' --exclude='scripts' --exclude='core' --exclude='bin/tinta-core-tests' "$PROJECT_DIR/" "$TARGET_LINK/"
 
 echo ""
 echo "Tinta installed successfully!"

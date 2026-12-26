@@ -23,6 +23,125 @@
   var MAX_CACHED_PHOTOS = 6;
   var cache = {}; // keyed by filePath
   var cacheOrder = []; // LRU order (oldest first)
+  var nativeBinPath = null;
+  var nativeChecked = false;
+
+  function resolveNativeBin() {
+    if (nativeChecked) return nativeBinPath;
+    nativeChecked = true;
+    var fs = getNode('fs');
+    var path = getNode('path');
+    if (!fs || !path) return null;
+
+    var candidates = [];
+    if (typeof __dirname !== 'undefined') {
+      candidates.push(path.resolve(__dirname, '../../bin/tinta-core'));
+      candidates.push(path.resolve(__dirname, '../../bin/tinta-core.exe'));
+    }
+    if (typeof window !== 'undefined' && window.__adobe_cep__ && window.__adobe_cep__.getSystemPath) {
+      try {
+        var extRoot = window.__adobe_cep__.getSystemPath('extension');
+        candidates.push(path.join(extRoot, 'bin', 'tinta-core'));
+        candidates.push(path.join(extRoot, 'bin', 'tinta-core.exe'));
+      } catch (e) {}
+    }
+
+    for (var i = 0; i < candidates.length; i++) {
+      try {
+        if (fs.existsSync(candidates[i])) {
+          nativeBinPath = candidates[i];
+          return nativeBinPath;
+        }
+      } catch (e) {}
+    }
+    return null;
+  }
+
+  function serializeNativeHeader(params, TintaMathRef) {
+    var mode = params.colorMode || 'RGB';
+    var mods = params.levels || null;
+    var luts = TintaMathRef.buildChannelLUTs(mode, params.curves, params.interpolation, params.step5, mods);
+    var masterF = TintaMathRef.applyToneModifiersToLUT(
+      TintaMathRef.buildLUT(params.curves.master, params.interpolation, params.step5),
+      mods,
+      mode === 'CMYK'
+    );
+    function fmtLUT(arr) {
+      var out = new Array(arr.length);
+      for (var i = 0; i < arr.length; i++) out[i] = arr[i].toFixed(4);
+      return out.join(',');
+    }
+    var parts = [
+      'mode=' + mode,
+      'lum=' + (params.luminosityOnly ? '1' : '0'),
+      'bw=' + (params.bw && params.bw.enabled ? '1' : '0'),
+      'soft=' + (params.softProofCmyk ? '1' : '0'),
+      'autoTil=' + (params.autoClampTil ? '1' : '0'),
+      'til=' + (params.til || 400),
+      'hue=' + (params.hueShift || 0),
+      'temp=' + (params.temp || 0),
+      'tint=' + (params.tint || 0),
+      'vib=' + (params.vibrance || 0),
+      'sat=' + (params.saturation || 0),
+      'lutM=' + fmtLUT(masterF)
+    ];
+    if (mode === 'RGB') {
+      parts.push('lut0=' + fmtLUT(luts.r));
+      parts.push('lut1=' + fmtLUT(luts.g));
+      parts.push('lut2=' + fmtLUT(luts.b));
+    } else {
+      parts.push('lut0=' + fmtLUT(luts.c));
+      parts.push('lut1=' + fmtLUT(luts.m));
+      parts.push('lut2=' + fmtLUT(luts.y));
+      parts.push('lut3=' + fmtLUT(luts.k));
+    }
+    if (params.wheels) {
+      var w = params.wheels;
+      parts.push('wh=' + [w.liftX || 0, w.liftY || 0, w.gammaX || 0, w.gammaY || 0, w.gainX || 0, w.gainY || 0].join(','));
+    }
+    if (params.grain) {
+      var g = params.grain;
+      parts.push('gr=' + [g.amount || 0, g.size || 1, g.mono === false ? 0 : 1, g.vignette || 0, g.halation || 0].join(','));
+    }
+    if (params.gradientMap && params.gradientMap.enabled) {
+      var gm = params.gradientMap;
+      parts.push('gm=' + [1, gm.reverse ? 1 : 0, gm.mix || 100, gm.c0[0], gm.c0[1], gm.c0[2], gm.c1[0], gm.c1[1], gm.c1[2], gm.c2[0], gm.c2[1], gm.c2[2]].join(','));
+    }
+    if (params.selectiveColor && params.selectiveColor.active && params.selectiveColor.ranges) {
+      parts.push('selOn=1');
+      var rng = params.selectiveColor.ranges;
+      var keys = Object.keys(rng);
+      for (var k = 0; k < keys.length; k++) {
+        var r = rng[keys[k]];
+        if (r && (r.c || r.m || r.y || r.k)) {
+          parts.push('sel_' + keys[k] + '=' + [r.c || 0, r.m || 0, r.y || 0, r.k || 0].join(','));
+        }
+      }
+    }
+    return parts.join(';') + '\n';
+  }
+
+  function tryGradeNative(src, dst, params, TintaMathRef) {
+    var bin = resolveNativeBin();
+    var cp = getNode('child_process');
+    if (!bin || !cp || !src.width || !src.height) return false;
+    // Skip native process spawn overhead for tiny test buffers (< 4096 px)
+    if (src.width * src.height < 4096) return false;
+    try {
+      var headerBuf = Buffer.from(serializeNativeHeader(params, TintaMathRef), 'utf8');
+      var pxBuf = Buffer.from(src.data.buffer, src.data.byteOffset, src.data.byteLength);
+      var input = Buffer.concat([headerBuf, pxBuf]);
+      var out = cp.execFileSync(bin, ['grade-rgba', String(src.width), String(src.height)], {
+        input: input,
+        maxBuffer: src.data.byteLength + 1024 * 1024
+      });
+      if (out && out.length === dst.data.length) {
+        dst.data.set(out);
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
 
   function evictIfNeeded() {
     while (cacheOrder.length > MAX_CACHED_PHOTOS) {
@@ -227,6 +346,11 @@
     var TintaMathRef = (typeof window !== 'undefined' && window.TintaMath) ||
       (typeof require === 'function' ? require('./curve-math.js') : null);
     if (!TintaMathRef) return;
+
+    // Route large pixel buffers through native C++20 -O3 engine when available
+    if (tryGradeNative(src, dst, params, TintaMathRef)) {
+      return;
+    }
 
     var mode = params.colorMode || 'RGB';
     var mods = params.levels || null;
@@ -672,6 +796,7 @@
     renderFullResCommit: renderFullResCommit,
     cleanupTemps: cleanupTemps,
     dispose: dispose,
-    disposeAll: disposeAll
+    disposeAll: disposeAll,
+    hasNativeCore: function () { return !!resolveNativeBin(); }
   };
 });

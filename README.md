@@ -1,6 +1,6 @@
-# Tinta
+# Tinta - Color Manager & Tone Curves for Adobe Illustrator
 
-**Open-source CMYK & RGB Tone Curves, Color Grading, and Prepress Suite for Adobe Illustrator.**
+**Open-source CMYK & RGB Tone Curves, Color Grading, and Prepress Suite for Adobe Illustrator with a native C++20 pixel engine.**
 
 Tinta brings native Photoshop-class color correction and print-production diagnostics directly into Adobe Illustrator - across vector paths, compound paths, gradients, live text, Pantone/Spot inks, and linked raster photographs - built as a 7-panel achromatic Adobe Spectrum CEP suite.
 
@@ -91,6 +91,11 @@ To uninstall on macOS: `./scripts/uninstall-mac.sh`.
 ```text
 tinta/
 ├── CSXS/manifest.xml           # 7-panel Adobe CEP extension manifest
+├── core/                       # Native C++20 color & pixel engine (-O3, zero dependencies)
+│   ├── CMakeLists.txt
+│   ├── Makefile
+│   ├── include/tinta_core.hpp
+│   └── src/                    # tinta_core.cpp, main.cpp, test_core.cpp
 ├── client/
 │   ├── index.html              # Main Tone Curves panel
 │   ├── studio.html             # Satellite floating panels (wheels, selective, grain, prepress, preflight, looks)
@@ -98,22 +103,26 @@ tinta/
 │   └── js/
 │       ├── curve-math.js       # Fritsch-Carlson spline, Levels, LUT composition, Auto-Contrast, Presets
 │       ├── acv-codec.js        # .tinta.json and Photoshop .acv v4 binary codec
-│       ├── raster-engine.js    # Dual-buffer Canvas/Node pixel grading + LRU cache
+│       ├── raster-engine.js    # C++20 native bridge + JS fallback + 6-photo LRU cache
 │       ├── curve-canvas.js     # HiDPI curve editor, histogram, X/Y channel ramps, corner triangles
 │       ├── CSInterface.js      # Adobe CEP evalScript, requestOpenExtension & CSXSEvent bridge
 │       ├── app.js              # Main controller & cross-panel state hub
 │       └── studio.js           # Satellite panel controller
 ├── host/
 │   └── index.jsx               # ES3 ExtendScript engine (vectors, TIL GCR, Pantone ICC, PlacedItem relink, preflight)
-├── scripts/                    # macOS & Windows installers
+├── scripts/                    # macOS & Windows installers (auto-builds C++20 core)
 ├── tests/
 │   └── curve-math.test.mjs     # Node.js unit test suite
 └── llms.txt                    # Machine-readable project specification
 ```
 
-## Testing
+## Building & Testing
 
 ```bash
+# Build & test C++20 native core
+cd core && make && make test && ../bin/tinta-core bench
+
+# Run JS/integration unit tests
 node --test tests/curve-math.test.mjs
 ```
 

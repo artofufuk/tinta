@@ -4,5 +4,7 @@ Thumbs.db
 *.zxp
 node_modules/
 dist/
+bin/
+core/build/
 .vscode/
 .idea/

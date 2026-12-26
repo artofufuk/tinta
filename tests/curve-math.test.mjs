@@ -238,3 +238,22 @@ test('True Gradient Map maps darks to c0 and highlights to c2', () => {
   assert.equal(dst.data[5], 230);
   assert.equal(dst.data[6], 200);
 });
+
+test('Native C++20 binary grades 100x100 RGBA buffer via raster-engine bridge', () => {
+  assert.equal(TintaRaster.hasNativeCore(), true, 'Expected compiled bin/tinta-core');
+  const w = 100, h = 100;
+  const src = { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) };
+  for (let i = 0; i < src.data.length; i += 4) {
+    src.data[i] = 220; src.data[i + 1] = 40; src.data[i + 2] = 40; src.data[i + 3] = 255;
+  }
+  const dst = { data: new Uint8ClampedArray(src.data.length) };
+  TintaRaster.gradeImageData(src, dst, {
+    colorMode: 'RGB',
+    curves: TintaMath.PRESETS.sCurve.curves('RGB'),
+    interpolation: 'smooth',
+    selectiveColor: { active: true, ranges: { reds: { c: 30, m: 0, y: 0, k: 0 } } },
+    grain: { amount: 20, size: 1, mono: true, vignette: -15, halation: 10 }
+  });
+  assert.equal(dst.data[3], 255);
+  assert.ok(dst.data[0] !== src.data[0], 'Expected native C++20 engine to grade pixels');
+});
