@@ -12,7 +12,7 @@ echo "Installing Tinta for Adobe Illustrator (macOS)..."
 # Build C++20 native core engine if compiler is available
 if command -v clang++ >/dev/null 2>&1 || command -v c++ >/dev/null 2>&1; then
   echo "Building C++20 native core (bin/tinta-core)..."
-  (cd "$PROJECT_DIR/core" && make) || echo "Warning: C++20 build skipped; using JS fallback."
+  make -C "$PROJECT_DIR/core" || echo "Warning: C++20 build failed; photos are graded in JavaScript."
 fi
 
 # Enable unsigned CEP extensions (PlayerDebugMode) for CSXS 9 through 15
