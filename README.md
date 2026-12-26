@@ -26,7 +26,7 @@ Tinta brings native Photoshop-class color correction and print-production diagno
 - **Save Graded Palette to Swatches**: Extracts the graded selection into a native Illustrator `Tinta Palette` SwatchGroup.
 
 ### 4. Tinta · Film & Grain
-- **Linked Photo Pixel Grading (`PlacedItem`)**: Grades linked PNG/JPG/WEBP photos directly inside Illustrator via a dual-buffer engine (1200px live preview, full-resolution lossless `<name>_tinta.png` output on commit) with exact matrix/position preservation.
+- **Linked Photo Pixel Grading (`PlacedItem`)**: Grades linked PNG/JPG/WEBP photos directly inside Illustrator with a 1200px live preview and a full-resolution lossless PNG on commit, keeping position, size, rotation and print density. The result is saved beside the photo as `<name>_tinta.png`, or `<name>_tinta_2.png` and so on when that file exists; existing files are never replaced.
 - **Analog Film Grain & Halation**: Live 1:1 grain loupe, midtone-weighted monochrome or chromatic grain (`1-3px`), warm highlight halation, and optical vignette.
 - **Color Fine-Tune**: Photoshop-exact `Luminosity Curve Only` blend mode (`SetLum + ClipColor`), `Temp`, `Tint`, skin-guarded `Vibrance`, and `Saturation`.
 
@@ -94,8 +94,18 @@ tinta/
 ├── core/                       # Native C++20 color & pixel engine (-O3, zero dependencies)
 │   ├── CMakeLists.txt
 │   ├── Makefile
-│   ├── include/tinta_core.hpp
-│   └── src/                    # tinta_core.cpp, main.cpp, test_core.cpp
+│   ├── include/tinta/          # Public headers, one per module
+│   ├── src/
+│   │   ├── main.cpp            # tinta-core command line, called by the panel
+│   │   ├── grade_header.cpp    # Grade settings sent by raster-engine.js
+│   │   ├── pixel_pipeline.cpp  # Multi-threaded RGBA grading
+│   │   ├── png_writer.cpp      # Multi-threaded PNG encoder
+│   │   ├── deflate.cpp         # DEFLATE, CRC-32 and Adler-32
+│   │   ├── color_spaces.cpp    # Lab, Oklab, CIEDE2000, CMYK, Total Ink Limit
+│   │   ├── curves.cpp          # Monotone splines, levels, auto contrast
+│   │   ├── acv_codec.cpp       # Photoshop .acv and .cube
+│   │   └── preflight.cpp       # Print profiles, effective PPI, palette extraction
+│   └── tests/core_tests.cpp
 ├── client/
 │   ├── index.html              # Main Tone Curves panel
 │   ├── studio.html             # Satellite floating panels (wheels, selective, grain, prepress, preflight, looks)
@@ -103,7 +113,7 @@ tinta/
 │   └── js/
 │       ├── curve-math.js       # Fritsch-Carlson spline, Levels, LUT composition, Auto-Contrast, Presets
 │       ├── acv-codec.js        # .tinta.json and Photoshop .acv v4 binary codec
-│       ├── raster-engine.js    # C++20 native bridge + JS fallback + 6-photo LRU cache
+│       ├── raster-engine.js    # Photo previews and commits: C++20 native bridge + JS fallback
 │       ├── curve-canvas.js     # HiDPI curve editor, histogram, X/Y channel ramps, corner triangles
 │       ├── CSInterface.js      # Adobe CEP evalScript, requestOpenExtension & CSXSEvent bridge
 │       ├── app.js              # Main controller & cross-panel state hub
@@ -111,20 +121,29 @@ tinta/
 ├── host/
 │   └── index.jsx               # ES3 ExtendScript engine (vectors, TIL GCR, Pantone ICC, PlacedItem relink, preflight)
 ├── scripts/                    # macOS & Windows installers (auto-builds C++20 core)
-├── tests/
-│   └── curve-math.test.mjs     # Node.js unit test suite
+├── tests/                      # Node.js tests, no packages needed
+│   ├── curve-math.test.mjs
+│   ├── acv-codec.test.mjs
+│   ├── raster-engine.test.mjs
+│   ├── native-core.test.mjs    # C++ and JavaScript engines give the same pixels
+│   ├── illustrator-host.test.mjs
+│   └── support/                # Stand-ins for Illustrator and the browser
+├── CHANGELOG.md
 └── llms.txt                    # Machine-readable project specification
 ```
 
 ## Building & Testing
 
 ```bash
-# Build & test C++20 native core
-cd core && make && make test && ../bin/tinta-core bench
+# Build & test the C++20 native core, then time it
+make -C core all test
+bin/tinta-core bench
 
-# Run JS/integration unit tests
-node --test tests/curve-math.test.mjs
+# Run the JavaScript tests (Node.js 20 or later)
+node --test
 ```
+
+The native core is optional. Without it, or when the installed binary is from another version, the panel grades photos with the same math in JavaScript.
 
 ## License
 

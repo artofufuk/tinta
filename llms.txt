@@ -21,14 +21,14 @@ Tinta is a 7-panel Adobe CEP extension sharing a single ExtendScript ES3 host (`
 - `com.artofufuk.tinta.looks` (`client/studio.html?pane=looks`): Visual film/print looks, `.acv` export, view toggles, EN/TR localization.
 
 ## Key Modules
-- `core/src/tinta_core.cpp`: Zero-dependency C++20 (`-O3`) native engine for monotone splines, 2-stage GCR TIL, 3-way wheels, 9-range Selective Color, Gradient Map, analog film grain/halation, and RGBA pixel grading (`bin/tinta-core`).
+- `core/`: Zero-dependency C++20 native core, built to `bin/tinta-core`. `src/pixel_pipeline.cpp` grades RGBA pixels on several threads (curves, 2-stage GCR TIL, wheels, 9-range Selective Color, Gradient Map, film grain/halation), `src/png_writer.cpp` and `src/deflate.cpp` encode the PNG result, `src/grade_header.cpp` reads the settings sent by the panel. Color spaces, curves, `.acv`/`.cube` and preflight helpers are separate modules.
 - `client/js/curve-math.js`: Fritsch-Carlson monotone cubic Hermite spline, linear interpolation, Levels/Shadows/Highlights LUT folding, 5% quantization, auto-contrast.
 - `client/js/acv-codec.js`: Native `.tinta.json` and Adobe Photoshop `.acv` v4 big-endian binary encoder/decoder.
-- `client/js/raster-engine.js`: Dual-buffer (1200px preview / full-res commit) bridge to native `bin/tinta-core` with JS fallback and 6-item LRU cache.
-- `host/index.jsx`: ES3-strict Illustrator host engine with lossless snapshot/restore, 2-stage GCR TIL enforcement, ICC Lab Pantone conversion, and geometry-preserving `PlacedItem` relinking.
+- `client/js/raster-engine.js`: 1200px previews and full-resolution commits of linked photos through native `bin/tinta-core`, with the same stages, order and constants in JavaScript as fallback. A change to one engine belongs in the other too; `tests/native-core.test.mjs` compares them.
+- `host/index.jsx`: ES3-strict Illustrator host engine with lossless snapshot/restore that survives new scans, the photo engine's effects for vector colors, 2-stage GCR TIL enforcement, ICC Lab Pantone conversion, and geometry-preserving `PlacedItem` relinking. ExtendScript evaluates nested conditionals from the left, so they need parentheses.
 
 ## Development & Tests
-- Build & test C++20 core: `cd core && make && make test`
+- Build & test C++20 core: `make -C core all test`
 - Install (macOS): `./scripts/install-mac.sh`
 - Install (Windows): `scripts\install-win.bat`
-- Unit tests: `node --test tests/curve-math.test.mjs`
+- JavaScript tests: `node --test`
