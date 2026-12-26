@@ -17,8 +17,40 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
+  var CHANNELS = {
+    RGB: ['master', 'r', 'g', 'b'],
+    CMYK: ['master', 'c', 'm', 'y', 'k']
+  };
+  var ACV_CURVES = 5; // composite and four channels
+  var ACV_MAX_POINTS = 19; // Photoshop refuses curves with more
+
   function clamp(v, min, max) {
     return v < min ? min : v > max ? max : v;
+  }
+
+  // A new array every time: the curve editor moves points in place, so channels must not share one
+  function identityPoints() {
+    return [
+      { x: 0, y: 0 },
+      { x: 1, y: 1 }
+    ];
+  }
+
+  function byX(a, b) {
+    return a.x - b.x;
+  }
+
+  /** Points of one channel from a file, sorted and in range; identity when they are missing. */
+  function readPoints(raw) {
+    if (raw === undefined || raw === null) return identityPoints();
+    if (!Array.isArray(raw)) throw new Error('Invalid Tinta curve file.');
+    var points = raw.map(function (p) {
+      var x = p ? Number(p.x) : NaN;
+      var y = p ? Number(p.y) : NaN;
+      if (!isFinite(x) || !isFinite(y)) throw new Error('Invalid Tinta curve file.');
+      return { x: clamp(x, 0, 1), y: clamp(y, 0, 1) };
+    });
+    return points.length >= 2 ? points.sort(byX) : identityPoints();
   }
 
   /**
@@ -39,17 +71,49 @@
    * Parse .tinta.json text into normalized state payload
    */
   function decodeJSON(text) {
-    var data = JSON.parse(text);
-    if (!data || !data.curves || typeof data.curves !== 'object') {
+    var data = JSON.parse(String(text).replace(/^\uFEFF/, ''));
+    if (!data || !data.curves || typeof data.curves !== 'object' || (data.format && data.format !== 'tinta-curve')) {
       throw new Error('Invalid Tinta curve file.');
     }
+    if (data.version > 1) {
+      throw new Error('This curve file was saved by a newer version of Tinta.');
+    }
     var mode = data.colorMode === 'RGB' ? 'RGB' : 'CMYK';
-    var interpolation = data.interpolation === 'linear' ? 'linear' : 'smooth';
+    var curves = {};
+    CHANNELS[mode].forEach(function (id) {
+      curves[id] = readPoints(data.curves[id]);
+    });
     return {
       colorMode: mode,
-      interpolation: interpolation,
-      curves: data.curves
+      interpolation: data.interpolation === 'linear' ? 'linear' : 'smooth',
+      curves: curves
     };
+  }
+
+  /**
+   * Curve points as Photoshop stores them: whole values 0..255, one point per input value and
+   * at most 19 points. Surplus points go in the order in which they change the curve least.
+   */
+  function toACVPoints(points) {
+    var out = [];
+    (points && points.length >= 2 ? points.slice().sort(byX) : identityPoints()).forEach(function (p) {
+      var point = { input: Math.round(clamp(p.x, 0, 1) * 255), output: Math.round(clamp(p.y, 0, 1) * 255) };
+      if (out.length > 0 && out[out.length - 1].input === point.input) out[out.length - 1] = point;
+      else out.push(point);
+    });
+    if (out.length === 1) out = [{ input: 0, output: out[0].output }, { input: 255, output: out[0].output }];
+    while (out.length > ACV_MAX_POINTS) {
+      var least = 1;
+      var leastChange = Infinity;
+      for (var i = 1; i < out.length - 1; i++) {
+        var a = out[i - 1], b = out[i + 1];
+        var straight = a.output + (b.output - a.output) * (out[i].input - a.input) / (b.input - a.input);
+        var change = Math.abs(out[i].output - straight) * (b.input - a.input);
+        if (change < leastChange) { leastChange = change; least = i; }
+      }
+      out.splice(least, 1);
+    }
+    return out;
   }
 
   /**
@@ -64,57 +128,17 @@
    *       int16 input  (x, 0..255)
    */
   function encodeACV(colorMode, curves) {
-    var defaultPts = [
-      { x: 0, y: 0 },
-      { x: 1, y: 1 }
-    ];
-    var ordered =
-      colorMode === 'RGB'
-        ? [
-            curves.master || defaultPts,
-            curves.r || defaultPts,
-            curves.g || defaultPts,
-            curves.b || defaultPts,
-            defaultPts
-          ]
-        : [
-            curves.master || defaultPts,
-            curves.c || defaultPts,
-            curves.m || defaultPts,
-            curves.y || defaultPts,
-            curves.k || defaultPts
-          ];
-
-    // Calculate total bytes: header (4 bytes) + each curve (2 + 4 * pts.length)
-    var totalBytes = 4;
-    for (var i = 0; i < ordered.length; i++) {
-      totalBytes += 2 + ordered[i].length * 4;
+    var ids = CHANNELS[colorMode === 'RGB' ? 'RGB' : 'CMYK'];
+    var values = [4, ACV_CURVES];
+    for (var c = 0; c < ACV_CURVES; c++) {
+      var points = toACVPoints(ids[c] && curves[ids[c]]);
+      values.push(points.length);
+      points.forEach(function (p) { values.push(p.output, p.input); });
     }
-
-    var buffer = new ArrayBuffer(totalBytes);
-    var view = new DataView(buffer);
-    var offset = 0;
-
-    view.setInt16(offset, 4, false); // version 4
-    offset += 2;
-    view.setInt16(offset, ordered.length, false); // 5 curves
-    offset += 2;
-
-    for (var c = 0; c < ordered.length; c++) {
-      var pts = ordered[c];
-      view.setInt16(offset, pts.length, false);
-      offset += 2;
-      for (var p = 0; p < pts.length; p++) {
-        var outVal = Math.round(clamp(pts[p].y, 0, 1) * 255);
-        var inVal = Math.round(clamp(pts[p].x, 0, 1) * 255);
-        view.setInt16(offset, outVal, false);
-        offset += 2;
-        view.setInt16(offset, inVal, false);
-        offset += 2;
-      }
-    }
-
-    return new Uint8Array(buffer);
+    var bytes = new Uint8Array(values.length * 2);
+    var view = new DataView(bytes.buffer);
+    values.forEach(function (v, i) { view.setInt16(i * 2, v, false); });
+    return bytes;
   }
 
   /**
@@ -136,60 +160,35 @@
     }
 
     var curveCount = view.getInt16(2, false);
-    var offset = 4;
-    var parsed = [];
-
-    for (var c = 0; c < curveCount; c++) {
-      if (offset + 2 > bytes.byteLength) break;
-      var ptCount = view.getInt16(offset, false);
-      offset += 2;
-      var pts = [];
-      for (var p = 0; p < ptCount; p++) {
-        if (offset + 4 > bytes.byteLength) break;
-        var outVal = view.getInt16(offset, false);
-        var inVal = view.getInt16(offset + 2, false);
-        offset += 4;
-        pts.push({
-          x: clamp(inVal / 255, 0, 1),
-          y: clamp(outVal / 255, 0, 1)
-        });
-      }
-      pts.sort(function (a, b) {
-        return a.x - b.x;
-      });
-      parsed.push(pts.length >= 2 ? pts : [{ x: 0, y: 0 }, { x: 1, y: 1 }]);
+    if (curveCount < 1) {
+      throw new Error('ACV file holds no curves.');
     }
 
-    var fallback = [
-      { x: 0, y: 0 },
-      { x: 1, y: 1 }
-    ];
     var mode = targetMode === 'RGB' ? 'RGB' : 'CMYK';
+    var ids = CHANNELS[mode];
+    var curves = {};
+    var offset = 4;
 
-    if (mode === 'RGB') {
-      return {
-        colorMode: 'RGB',
-        interpolation: 'smooth',
-        curves: {
-          master: parsed[0] || fallback,
-          r: parsed[1] || fallback,
-          g: parsed[2] || fallback,
-          b: parsed[3] || fallback
-        }
-      };
+    function next() {
+      if (offset + 2 > bytes.byteLength) throw new Error('ACV file is damaged or incomplete.');
+      var v = view.getInt16(offset, false);
+      offset += 2;
+      return v;
     }
 
-    return {
-      colorMode: 'CMYK',
-      interpolation: 'smooth',
-      curves: {
-        master: parsed[0] || fallback,
-        c: parsed[1] || fallback,
-        m: parsed[2] || fallback,
-        y: parsed[3] || fallback,
-        k: parsed[4] || fallback
+    for (var c = 0; c < curveCount && c < ids.length; c++) {
+      var points = [];
+      for (var left = next(); left > 0; left--) {
+        var output = next();
+        var input = next();
+        points.push({ x: clamp(input / 255, 0, 1), y: clamp(output / 255, 0, 1) });
       }
-    };
+      curves[ids[c]] = points.length >= 2 ? points.sort(byX) : identityPoints();
+    }
+    ids.forEach(function (id) {
+      curves[id] = curves[id] || identityPoints();
+    });
+    return { colorMode: mode, interpolation: 'smooth', curves: curves };
   }
 
   return {
